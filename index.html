@@ -5,117 +5,404 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vexus: tells Claude Code where to look</title>
 <meta name="description" content="vexus tells Claude Code where to look in your repo before it starts grepping. A local prompt hook adds a few likely code locations to each prompt.">
+<link rel="canonical" href="https://faique43.github.io/vexus/">
+<meta name="theme-color" content="#2a1d86">
+<meta name="color-scheme" content="light dark">
 <meta property="og:title" content="vexus: tells Claude Code where to look">
-<meta property="og:description" content="A local prompt hook adds a few likely code locations to each prompt. 10% cheaper on change requests across 288 live sessions, same pass rate.">
+<meta property="og:description" content="A local prompt hook adds a few likely code locations to each prompt. 12% cheaper on change requests across 288 live sessions, with no drop in pass rate.">
 <meta property="og:image" content="https://faique43.github.io/vexus/og.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Every line of the Express repo drawn to scale, with the few places vexus points at lit up.">
 <meta property="og:url" content="https://faique43.github.io/vexus/">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://faique43.github.io/vexus/og.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0d12'/%3E%3Cpath d='M8 10l8 13 8-13' stroke='%238b7bff' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a1d86'/%3E%3Cpath d='M8 10l8 13 8-13' stroke='%238df0bd' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="map/express.json" as="fetch" crossorigin>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"vexus","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","url":"https://faique43.github.io/vexus/","codeRepository":"https://github.com/faique43/vexus","license":"https://opensource.org/license/mit","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Faique Ahmad Khan","url":"https://faique.dev"}}</script>
 <style>
-  :root {
-    --bg: #0a0d12; --panel: #121722; --line: #232b3b; --text: #e9edf4; --muted: #8f99ad;
-    --accent: #8b7bff; --green: #43e0a0;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; }
-  body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5;
-    background-image: radial-gradient(900px 600px at 15% -5%, rgba(139,123,255,.16), transparent 60%),
-                      radial-gradient(800px 500px at 100% 100%, rgba(67,224,160,.07), transparent 60%); min-height: 100vh; }
-  main { max-width: 980px; margin: 0 auto; padding: 56px 16px 72px; }
-  header { text-align: center; }
-  .word { font-size: clamp(56px, 12vw, 112px); font-weight: 800; letter-spacing: -0.05em; line-height: 1; margin: 0; }
-  .lede { font-size: clamp(20px, 3.4vw, 30px); font-weight: 650; letter-spacing: -0.01em; margin: 18px auto 0; max-width: 760px; }
-  .lede em { font-style: normal; color: var(--accent); }
-  video { display: block; width: 100%; margin: 40px 0 0; border-radius: 18px; border: 1px solid var(--line);
-    box-shadow: 0 30px 90px rgba(0,0,0,.5); background: #000; aspect-ratio: 16 / 9; }
-  .note { text-align: center; color: var(--muted); font-size: 14px; margin-top: 10px; }
-  h2 { font-size: 22px; margin: 52px 0 14px; letter-spacing: -0.01em; }
-  .cmd { display: flex; gap: 10px; align-items: stretch; }
-  pre { flex: 1; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
-    font-family: var(--mono); font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  button { font: 600 15px var(--sans); color: var(--text); background: #1b2233; border: 1px solid var(--line); border-radius: 14px;
-    padding: 0 18px; cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  p { color: #c8cfdb; margin: 10px 0; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; }
-  .num { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; color: var(--accent); }
-  .num.green { color: var(--green); }
-  .lab { color: var(--muted); font-size: 15px; }
-  a { color: var(--accent); }
-  .ctas { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 22px; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 12px; font-weight: 650;
-    text-decoration: none; border: 1px solid var(--line); color: var(--text); background: #161c29; }
-  .btn:hover { border-color: var(--accent); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0a0d12; }
-  .btn.primary:hover { filter: brightness(1.08); }
-  .by { text-align: center; color: var(--muted); font-size: 14px; margin-top: 28px; }
-  .by a { color: var(--text); }
-  .links { display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: center; margin-top: 48px; font-weight: 600; }
-  @media (max-width: 640px) {
-    main { padding-top: 36px; }
-    .stats { grid-template-columns: 1fr; }
-    .cmd { flex-direction: column; }
-    button { padding: 12px 18px; }
-  }
+@font-face { font-family: "Schibsted Grotesk"; src: url(fonts/schibsted-grotesk.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+:root {
+  --field: #2a1d86; --field-deep: #1f1468; --on: #fff; --on-soft: #cdc6f5; --mint: #8df0bd; --amber: #ffb454;
+  --bg: #fff; --ink: #17142b; --soft: #575370; --line: #dcd9e8; --tint: #f3f1fb; --link: #4a34c9; --mark: #4a34c9;
+  --sans: "Schibsted Grotesk", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #131217; --ink: #eeecf5; --soft: #aaa6bb; --line: #35323f; --tint: #1d1b24; --link: #b3a6ff; --mark: #a596ff; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.55 var(--sans); }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: 32px; }
+h1, h2, h3, p, ol, ul, dl, dd, figure, pre { margin: 0; }
+h1, h2 { font-weight: 700; letter-spacing: -.022em; line-height: 1.1; text-wrap: balance; }
+h1 { font-size: clamp(34px, 4.1vw, 50px); }
+h2 { font-size: clamp(27px, 3vw, 36px); }
+h3 { font-size: 19px; line-height: 1.3; font-weight: 650; }
+a { color: var(--link); text-underline-offset: .18em; }
+code, pre { font-family: var(--mono); font-size: .9em; font-variant-ligatures: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; border-radius: 4px; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: 16px; top: 12px; background: #fff; color: #17142b; padding: 10px 14px; z-index: 2; }
+
+.hero { background: var(--field); color: var(--on); padding-bottom: 48px; }
+.hero :focus-visible { outline-color: var(--mint); }
+.hero a { color: inherit; }
+nav { display: flex; align-items: center; gap: 4px 26px; padding-block: 14px; font-size: 16px; }
+nav a { text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+nav a:hover { text-decoration: underline; }
+nav .word { font-weight: 800; font-size: 25px; letter-spacing: -.04em; margin-right: auto; gap: 9px; }
+nav .word:hover { text-decoration: none; }
+.top { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 20px 56px; align-items: end; padding-block: 18px 30px; }
+.top p { color: var(--on-soft); font-size: 18px; max-width: 34em; }
+.get { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+.btn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border-radius: 8px; font-weight: 650; text-decoration: none; border: 1.5px solid #8175d1; background: none; }
+.btn:hover { border-color: #fff; }
+.hero .btn.main { background: var(--mint); border-color: var(--mint); color: #17142b; }
+.hero .btn.main:hover { background: #b5f7d4; border-color: #b5f7d4; }
+
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-bottom: 14px; }
+.repos { display: flex; border: 1.5px solid #6256b8; border-radius: 8px; overflow: hidden; }
+.repos button { border: 0; background: none; min-height: 44px; padding: 0 16px; font-size: 16px; }
+.repos button + button { border-left: 1.5px solid #6256b8; }
+.repos button:hover { background: #3a2c9e; }
+.repos button[aria-pressed=true] { background: #fff; color: #17142b; font-weight: 650; }
+.repos button:focus-visible { outline-offset: -4px; }
+.prompt { flex: 1 1 420px; font: 500 15.5px/1.45 var(--mono); }
+.prompt::before { content: "> "; color: var(--mint); }
+.map { position: relative; height: 356px; }
+.map canvas { display: block; width: 100%; height: 100%; }
+.tip { position: absolute; pointer-events: none; background: #fff; color: #17142b; font: 500 13px/1.35 var(--mono); padding: 5px 9px; border-radius: 5px; white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
+.read { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 24px 56px; margin-top: 22px; }
+.key { font-size: 16px; color: var(--on-soft); display: grid; gap: 10px; align-content: start; }
+.key div { display: grid; grid-template-columns: 26px 1fr; gap: 10px; }
+.key i { height: 12px; margin-top: 7px; border-radius: 2px; }
+.key .all { background: repeating-linear-gradient(#8a7fd4 0 2px, transparent 2px 4px); } .key .g { height: 4px; margin-top: 11px; background: var(--amber); } .key .v { background: var(--mint); }
+.key b { color: #fff; font-weight: 650; }
+.out h2 { font: 650 17px/1.4 var(--sans); letter-spacing: 0; }
+.out .lead { font: 400 14.5px/1.5 var(--mono); color: var(--on-soft); margin: 6px 0 4px; }
+.out ul { list-style: none; padding: 0; margin-inline: -10px; }
+.out li button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 7px 10px; font: 400 14.5px/1.5 var(--mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
+.out li button:hover, .out li button:focus-visible { background: var(--field-deep); }
+.out li span { color: var(--mint); }
+
+section { padding-block: 84px; }
+.band { background: var(--tint); }
+.cols { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 28px 64px; }
+.body > * + * { margin-top: 16px; }
+.lede { color: var(--soft); max-width: 40em; margin-top: 14px; }
+.os { display: flex; flex-wrap: wrap; gap: 8px; }
+.os button { min-height: 44px; padding: 0 16px; border: 1.5px solid var(--line); border-radius: 8px; background: none; font-size: 16px; }
+.os button:hover { border-color: var(--mark); }
+.os button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 650; }
+.cmd { display: flex; align-items: stretch; border: 1.5px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+.cmd pre { flex: 1; min-width: 0; padding: 16px 18px; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd button { flex: none; min-width: 92px; border: 0; border-left: 1.5px solid var(--line); background: none; font-weight: 650; font-size: 16px; color: var(--link); }
+.cmd button:hover { background: var(--tint); } .band .cmd button:hover { background: var(--line); }
+.cmd button:focus-visible { outline-offset: -4px; }
+.steps { padding-left: 1.3em; } .steps li + li { margin-top: 10px; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 48px; margin-top: 40px; }
+.three p { margin-top: 8px; color: var(--soft); }
+
+.plot { margin-top: 40px; }
+.row, .axis { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr) 176px; gap: 0 28px; align-items: center; }
+.row { border-top: 1px solid var(--line); min-height: 74px; padding-block: 10px; }
+.row .n { font-weight: 650; line-height: 1.3; } .row small, .row .p { font-size: 15px; color: var(--soft); font-weight: 400; display: block; }
+.row .p b { display: block; color: var(--ink); font-weight: 650; font-size: 17px; }
+.track { position: relative; height: 40px; }
+.track::before { content: ""; position: absolute; left: 80%; top: -17px; bottom: -17px; border-left: 1.5px solid var(--soft); }
+.track i { position: absolute; top: 18px; height: 4px; border-radius: 2px; background: var(--mark); opacity: .45; }
+.track b { position: absolute; top: 13px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--mark); box-shadow: 0 0 0 2px var(--bg); }
+.track.open b { background: var(--bg); border: 3px solid var(--mark); }
+.axis { font-size: 15px; color: var(--soft); padding-bottom: 12px; align-items: end; }
+.scale { position: relative; height: 24px; }
+.scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.after { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 56px; margin-top: 30px; border-top: 1px solid var(--line); padding-top: 26px; }
+.after p { color: var(--soft); }
+video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #0a0d12; border-radius: 10px; }
+.note { font-size: 15px; color: var(--soft); margin-top: 10px; }
+dl.tools { display: grid; grid-template-columns: 96px 1fr; gap: 8px 16px; } .tools dt { font: 600 16px/1.6 var(--mono); } .tools dd { color: var(--soft); }
+.limits { list-style: none; padding: 0; } .limits li { border-top: 1px solid var(--line); padding-block: 14px; margin: 0; color: var(--soft); } .limits b { color: var(--ink); font-weight: 650; }
+footer { background: var(--field); color: #fff; padding-block: 44px; } footer a { color: #fff; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: center; } footer .wrap a { display: inline-flex; min-height: 44px; align-items: center; } footer p { margin-right: auto; }
+footer :focus-visible { outline-color: var(--mint); }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .top, .read, .cols, .after { grid-template-columns: minmax(0, 1fr); }
+  .three { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .row, .axis { grid-template-columns: minmax(0, 1fr); }
+  .row { padding-block: 14px 8px; } .row .track { order: 3; }
+  .row .p { margin-top: 4px; } .row .p b { display: inline; margin-right: 10px; }
+  .axis > :not(.scale) { display: none; }
+  .track::before { top: -4px; bottom: -4px; }
+  section { padding-block: 60px; }
+}
+@media (max-width: 560px) {
+  .wrap { padding-inline: 18px; }
+  nav { gap: 0 18px; } nav .opt { display: none; }
+  .top { padding-block: 14px 26px; }
+  .repos { width: 100%; } .repos button { flex: 1; padding: 0 4px; }
+  .prompt { flex-basis: 100%; }
+  .map { height: 330px; }
+  .get .btn { flex: 1; justify-content: center; padding: 0 12px; }
+  .cmd { flex-direction: column; } .cmd button { min-height: 48px; border-left: 0; border-top: 1.5px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="hero">
+  <div class="wrap">
+    <nav aria-label="Main">
+      <a class="word" href="./"><svg width="26" height="22" viewBox="0 0 26 22" aria-hidden="true"><path d="M3 3l10 16L23 3" stroke="#8df0bd" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>vexus</a>
+      <a class="opt" href="#install">Install</a><a class="opt" href="#results">Results</a><a class="opt" href="#limits">Limits</a>
+      <a href="https://github.com/faique43/vexus">GitHub</a>
+    </nav>
+    <div class="top">
+      <h1>Tells Claude Code where to look in your repo before it starts grepping</h1>
+      <div>
+        <p>vexus searches your code on your own machine each time you send a prompt, and adds the few likeliest places to it. That costs about 100 tokens.</p>
+        <div class="get"><a class="btn main" href="#install">Install</a><a class="btn" href="https://github.com/faique43/vexus">Star on GitHub</a></div>
+      </div>
+    </div>
+    <div class="ask">
+      <div class="repos" role="group" aria-label="Example repo"><button type="button" data-repo="express" aria-pressed="true">Express</button><button type="button" data-repo="gin" aria-pressed="false">Gin</button><button type="button" data-repo="flask" aria-pressed="false">Flask</button><button type="button" data-repo="ripgrep" aria-pressed="false">ripgrep</button></div>
+      <p class="prompt" id="prompt">Conditional GETs are broken: clients send If-None-Match and still get a 200, not a 304.</p>
+    </div>
+    <div class="map" id="map"><canvas id="canvas" role="img" aria-label="Every line of code in the repo drawn to scale, with grep matches and the places vexus pointed at marked."></canvas><div class="tip" id="tip" hidden></div></div>
+    <div class="read" id="main">
+      <div class="key" id="key"><div><i class="all"></i><span><b>All 21,493 lines of code</b> in 141 files of <a href="https://github.com/expressjs/express/tree/cf6722b">expressjs/express</a></span></div><div><i class="g"></i><span><b>143 lines in 11 files</b> match a search for “etag”</span></div><div><i class="v"></i><span><b>296 lines in 4 files</b> are what vexus 0.6.0 pointed at</span></div></div>
+      <div class="out">
+        <h2>What vexus added to that prompt</h2>
+        <p class="lead">Likely relevant code, from the repo index. Check it fits before relying on it.</p>
+        <ul id="hints"><li><button type="button" data-path="lib/response.js">lib/response.js:126-222 <span>send</span>, 574-599 <span>format</span>, 264-308 <span>jsonp</span></button></li><li><button type="button" data-path="lib/request.js">lib/request.js:449-511 <span>lib.request</span>, 171-174 <span>acceptsCharsets</span></button></li><li><button type="button" data-path="lib/application.js">lib/application.js:351-383 <span>set</span></button></li><li><button type="button" data-path="test/req.fresh.js">test/req.fresh.js:81-108 <span>req.fresh</span></button></li></ul>
+      </div>
+    </div>
+  </div>
+</header>
+
 <main>
-  <header>
-    <h1 class="word">vexus</h1>
-    <p class="lede">Tells Claude Code <em>where to look</em> in your repo before it starts grepping.</p>
-  </header>
-
-  <video controls playsinline preload="metadata" poster="poster.jpg">
-    <source src="vexus-demo.mp4" type="video/mp4">
-    <a href="vexus-demo.mp4">Download the demo (mp4)</a>
-  </video>
-  <p class="note">21 seconds, with sound. The hint lines are real vexus 0.5.0 output on Express.</p>
-  <div class="ctas">
-    <a class="btn primary" href="https://github.com/faique43/vexus">&#9733; Star on GitHub</a>
-    <a class="btn" href="#install">Install in one command</a>
+<section id="install"><div class="wrap cols">
+  <div><h2>Install it in one repo</h2><p class="lede">Run this from inside the repo. Then start Claude Code there as usual.</p></div>
+  <div class="body">
+    <div class="os" role="group" aria-label="Platform"><button type="button" data-os="unix" aria-pressed="true">macOS and Linux</button><button type="button" data-os="win" aria-pressed="false">Windows</button><button type="button" data-os="src" aria-pressed="false">From source</button></div>
+    <div class="cmd"><pre id="cmd">curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | VEXUS_INIT=claude-code sh</pre><button type="button" data-copy="cmd">Copy</button></div>
+    <ol class="steps">
+      <li>It downloads the program and checks it against the release checksums.</li>
+      <li>It adds a prompt hook to <code>.claude/settings.json</code>. Claude Code may ask you to approve it.</li>
+      <li>It indexes the repo in the background. The first index also downloads a search model, about 160 MB, once. Hints start when indexing finishes.</li>
+    </ol>
+    <p>Older setups and pinned versions are in the <a href="https://github.com/faique43/vexus#install">install guide</a>.</p>
   </div>
+</div></section>
 
-  <h2 id="install">Try it on your repo</h2>
-  <div class="cmd">
-    <pre id="cmd">curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | VEXUS_INIT=claude-code sh</pre>
-    <button id="copy" type="button">Copy</button>
+<section class="band"><div class="wrap">
+  <h2>What happens on each prompt</h2>
+  <div class="three">
+    <div><h3>It searches three ways</h3><p>By exact words, by meaning, and by your git history: files that past commits with similar messages changed move up the list.</p></div>
+    <div><h3>It adds places, not code</h3><p>The agent sees up to four files with line ranges, and opens the ones that fit. A wrong guess costs a few tokens, not a whole function.</p></div>
+    <div><h3>It stays quiet when it can’t help</h3><p>Short replies and long reports that already name the code get no hints, because hints there cost more than they save.</p></div>
+    <div><h3>Your code stays on your machine</h3><p>Indexing and search run locally, on the CPU. The index is a file in your repo folder that git ignores.</p></div>
+    <div><h3>It keeps up with your edits</h3><p>The index refreshes itself in the background, and line numbers follow a function as you change the file.</p></div>
+    <div><h3>18 languages</h3><p>Python, TypeScript, JavaScript, Rust, Go, Java, C, C++, C#, Kotlin, Swift, Ruby, PHP, Scala, Elixir, Dart, Lua and Bash.</p></div>
   </div>
-  <p>Run it inside your repo on macOS or Linux. It installs the binary, adds a prompt hook to <code>.claude/settings.json</code>, and indexes in the background. Windows and other setups are in the <a href="https://github.com/faique43/vexus#install">install guide</a>.</p>
+</div></section>
 
-  <h2>What it does</h2>
-  <p>A hook runs on each prompt, finds the likely code locally with a semantic and call-graph index, and adds a few locations to what the agent sees, about 100 tokens. No tools to learn and no tool definitions billed every session. Indexing and search run on your machine and spend no agent tokens.</p>
-
-  <h2>Measured, not claimed</h2>
-  <div class="stats">
-    <div class="stat"><div class="num">10%</div><div class="lab">cheaper on change requests (95% interval 4 to 17)</div></div>
-    <div class="stat"><div class="num">21%</div><div class="lab">cheaper on short change requests</div></div>
-    <div class="stat"><div class="num green">Same</div><div class="lab">pass rate, 96 vs 96 of 144</div></div>
+<section id="results"><div class="wrap">
+  <h2>12% cheaper on change requests, and no fewer passes</h2>
+  <p class="lede">The same tasks ran in real Claude Code sessions with the hook and without it, on Express and NestJS with Sonnet 5.5. The dot is the change in cost. The line is the 95% interval. Pass counts are without vexus, then with it.</p>
+  <div class="plot" id="plot">
+    <div class="axis"><span></span><div class="scale" aria-hidden="true"><span style="left:0;transform:none">40% cheaper</span><span style="left:40%">20%</span><span style="left:80%">same</span></div><span>Without, then with</span></div>
+    <div class="row"><div class="n">All change requests<small>288 sessions</small></div><div class="track" role="img" aria-label="12% cheaper, 95% interval 19% cheaper to 5% cheaper" title="12% cheaper, 95% interval 19% cheaper to 5% cheaper"><i style="left:42%;width:28%"></i><b style="left:56%"></b></div><div class="p"><b>12% cheaper</b>96 → 100 of 144 pass</div></div>
+    <div class="row"><div class="n">Short change requests<small>84 of those sessions</small></div><div class="track" role="img" aria-label="23% cheaper, 95% interval 36% cheaper to 8% cheaper" title="23% cheaper, 95% interval 36% cheaper to 8% cheaper"><i style="left:8%;width:56%"></i><b style="left:34%"></b></div><div class="p"><b>23% cheaper</b>42 → 42 of 42 pass</div></div>
+    <div class="row"><div class="n">Real bugs, code names removed<small>102 of those sessions</small></div><div class="track" role="img" aria-label="10% cheaper, 95% interval 18% cheaper to no change" title="10% cheaper, 95% interval 18% cheaper to no change"><i style="left:44%;width:36%"></i><b style="left:60%"></b></div><div class="p"><b>10% cheaper</b>25 → 27 of 51 pass</div></div>
+    <div class="row"><div class="n">The same bugs, as reported<small>102 of those sessions</small></div><div class="track" role="img" aria-label="About the same, 95% interval 5% cheaper to 1% costlier" title="About the same, 95% interval 5% cheaper to 1% costlier"><i style="left:70%;width:12%"></i><b style="left:76%"></b></div><div class="p"><b>About the same</b>29 → 31 of 51 pass</div></div>
+    <div class="row"><div class="n">Questions about the code<small>120 sessions</small></div><div class="track" role="img" aria-label="21% cheaper, 95% interval 27% cheaper to 14% cheaper" title="21% cheaper, 95% interval 27% cheaper to 14% cheaper"><i style="left:26%;width:26%"></i><b style="left:38%"></b></div><div class="p"><b>21% cheaper</b>143 → 142 of 150 names</div></div>
+    <div class="row"><div class="n">Seven prompts in one session<small>24 sessions</small></div><div class="track open" role="img" aria-label="8% costlier" title="8% costlier"><b style="left:96%"></b></div><div class="p"><b>8% costlier</b>84 → 84 of 84 pass</div></div>
   </div>
-  <p>288 live Claude Code sessions on Express and NestJS, Sonnet 5.5, with and without the hook in the same window. Savings are smallest when the request already names the code, so the hook stays quiet on those. <a href="https://github.com/faique43/vexus#benchmarks">Full results and caveats</a>.</p>
+  <div class="after">
+    <p>The saving is largest when a request is short and doesn’t name the code. When a bug report already says where the problem is, vexus changes little.</p>
+    <p>Long sessions haven’t shown a saving. That test covers two tasks, too few to tell 8% from noise. NestJS bugs were scored by the maintainers’ own tests, which the agent never saw. <a href="https://github.com/faique43/vexus#benchmarks">All results and caveats</a></p>
+  </div>
+</div></section>
 
-  <nav class="links">
-    <a href="https://github.com/faique43/vexus">GitHub</a>
-    <a href="https://github.com/faique43/vexus/releases/latest">Latest release</a>
-    <a href="https://github.com/faique43/vexus/blob/main/CONTRIBUTING.md">Contributing</a>
-    <a href="https://github.com/faique43/vexus/discussions">Discussions</a>
-  </nav>
-  <p class="by">Built by <a href="https://faique.dev">Faique Ahmad Khan</a></p>
+<section class="band"><div class="wrap cols">
+  <div><h2>Watch it in 21 seconds</h2><p class="lede">With sound. The video was made with version 0.5.0, so it quotes that version’s results and lists one place per line. Newer versions group them by file.</p></div>
+  <video controls playsinline preload="metadata" poster="poster.jpg" width="1920" height="1080" aria-label="vexus demo video"><source src="vexus-demo.mp4" type="video/mp4"><a href="vexus-demo.mp4">Download the demo (mp4)</a></video>
+</div></section>
+
+<section id="agents"><div class="wrap cols">
+  <div><h2>Using Cursor, Windsurf or another agent</h2><p class="lede">The prompt hook is for Claude Code only. Any agent that supports MCP can call the same index as a set of tools.</p></div>
+  <div class="body">
+    <div class="cmd"><pre id="mcp">{
+  "mcpServers": {
+    "vexus": { "command": "vexus", "args": ["serve", "."] }
+  }
+}</pre><button type="button" data-copy="mcp">Copy</button></div>
+    <p>Put this in <code>.mcp.json</code>, or <code>.cursor/mcp.json</code> for Cursor.</p>
+    <dl class="tools"><dt>explore</dt><dd>Answers “how does this work?” with a ranked map of places and how they call each other</dd><dt>open</dt><dd>Fetches one function or an exact line range</dd><dt>trace</dt><dd>Follows callers and callees, or everything a change could reach</dd><dt>status</dt><dd>Says whether the index is fresh and complete</dd></dl>
+    <p>Tool definitions cost tokens in every session, and on change requests the MCP tools saved nothing measurable. With Claude Code, the hook alone is the better default.</p>
+  </div>
+</div></section>
+
+<section class="band" id="limits"><div class="wrap cols">
+  <div><h2>Before you rely on it</h2></div>
+  <ul class="limits">
+    <li><b>Hints can be wrong.</b> On 590 requests from 12 repos kept out of tuning, a right file was among the hints 83% of the time. The agent is told to check that each one fits.</li>
+    <li><b>Savings were measured on two JavaScript and TypeScript repos,</b> of 142 and about 2,000 files. Larger repos are less tested.</li>
+    <li><b>Call links are a best guess.</b> They match by name and argument count, not by type, and are labelled with how sure they are.</li>
+    <li><b>Full search needs a recent system:</b> macOS on Apple Silicon, Linux with glibc 2.39 or newer, or Windows. Intel Macs and older Linux get a build without search by meaning. Alpine isn’t supported.</li>
+  </ul>
+</div></section>
 </main>
+
+<footer><div class="wrap"><p>MIT licensed. Built by <a href="https://faique.dev">Faique Ahmad Khan</a></p><a href="https://github.com/faique43/vexus">GitHub</a><a href="https://github.com/faique43/vexus/releases/latest">Latest release</a><a href="https://github.com/faique43/vexus/discussions">Discussions</a><a href="https://github.com/faique43/vexus/blob/main/CONTRIBUTING.md">Contributing</a></div></footer>
+<div class="sr" role="status" id="say"></div>
+
 <script>
-  document.getElementById("copy").addEventListener("click", async (e) => {
-    const text = document.getElementById("cmd").textContent;
-    try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; }
-    catch (_) { e.target.textContent = "Select and copy"; }
-    setTimeout(() => { e.target.textContent = "Copy"; }, 1600);
+// Real hook output from vexus 0.6.0 on the commit named in each entry. map/*.json holds that repo's line shapes.
+const SAMPLES = [
+  {"id": "express", "repo": "expressjs/express", "lines": 21493, "hintLines": 296, "prompt": "Conditional GETs are broken: clients send If-None-Match and still get a 200, not a 304.", "key": "<div><i class=\"all\"><\/i><span><b>All 21,493 lines of code<\/b> in 141 files of <a href=\"https://github.com/expressjs/express/tree/cf6722b\">expressjs/express<\/a><\/span><\/div><div><i class=\"g\"><\/i><span><b>143 lines in 11 files<\/b> match a search for “etag”<\/span><\/div><div><i class=\"v\"><\/i><span><b>296 lines in 4 files<\/b> are what vexus 0.6.0 pointed at<\/span><\/div>", "hints": [["lib/response.js", [[126, 222, "send"], [574, 599, "format"], [264, 308, "jsonp"]]], ["lib/request.js", [[449, 511, "lib.request"], [171, 174, "acceptsCharsets"]]], ["lib/application.js", [[351, 383, "set"]]], ["test/req.fresh.js", [[81, 108, "req.fresh"]]]]},
+  {"id": "gin", "repo": "gin-gonic/gin", "lines": 21580, "hintLines": 236, "prompt": "Where is the trailing slash redirect decided for routes?", "key": "<div><i class=\"all\"><\/i><span><b>All 21,580 lines of code<\/b> in 95 files of <a href=\"https://github.com/gin-gonic/gin/tree/df27537\">gin-gonic/gin<\/a><\/span><\/div><div><i class=\"g\"><\/i><span><b>78 lines in 9 files<\/b> match a search for “redirect”<\/span><\/div><div><i class=\"v\"><\/i><span><b>236 lines in 4 files<\/b> are what vexus 0.6.0 pointed at<\/span><\/div>", "hints": [["gin.go", [[764, 774, "redirectFixedPath"], [748, 762, "redirectTrailingSlash"], [661, 727, "handleHTTPRequest"]]], ["tree.go", [[627, 675, "getValue"], [790, 877, "findCaseInsensitivePathRec"]]], ["context.go", [[175, 177, "FullPath"]]], ["routergroup.go", [[250, 252, "calculateAbsolutePath"]]]]},
+  {"id": "flask", "repo": "pallets/flask", "lines": 17773, "hintLines": 196, "prompt": "Session cookie isn't refreshed on every request even though it's permanent", "key": "<div><i class=\"all\"><\/i><span><b>All 17,773 lines of code<\/b> in 81 files of <a href=\"https://github.com/pallets/flask/tree/7522c4b\">pallets/flask<\/a><\/span><\/div><div><i class=\"g\"><\/i><span><b>344 lines in 24 files<\/b> match a search for “session”<\/span><\/div><div><i class=\"v\"><\/i><span><b>196 lines in 4 files<\/b> are what vexus 0.6.0 pointed at<\/span><\/div>", "hints": [["src/flask/sessions.py", [[245, 259, "SessionInterface.should_set_cookie"], [328, 340, "SecureCookieSessionInterface.open_session"], [342, 390, "SecureCookieSessionInterface.save_session"]]], ["src/flask/app.py", [[162, 204, "Flask"]]], ["src/flask/testing.py", [[135, 182, "FlaskClient.session_transaction"]]], ["src/flask/ctx.py", [[367, 394, "RequestContext.push"]]]]},
+  {"id": "ripgrep", "repo": "BurntSushi/ripgrep", "lines": 55318, "hintLines": 372, "prompt": "a pattern in .gitignore with a trailing slash also ignores files, it should only ignore folders", "key": "<div><i class=\"all\"><\/i><span><b>All 55,318 lines of code<\/b> in 105 files of <a href=\"https://github.com/BurntSushi/ripgrep/tree/fada8f9\">BurntSushi/ripgrep<\/a><\/span><\/div><div><i class=\"g\"><\/i><span><b>377 lines in 15 files<\/b> match a search for “gitignore”<\/span><\/div><div><i class=\"v\"><\/i><span><b>372 lines in 4 files<\/b> are what vexus 0.6.0 pointed at<\/span><\/div>", "hints": [["crates/ignore/src/dir.rs", [[340, 467, "Ignore.add_child_path_with_found_ignore_files"], [115, 166, "IgnoreInner"], [548, 685, "Ignore.matched_ignore"]]], ["crates/ignore/src/gitignore.rs", [[68, 70, "Glob.is_only_dir"], [202, 211, "Gitignore.matched"]]], ["crates/core/flags/defs.rs", [[4699, 4714, "NoIgnoreVcs.doc_long"]]], ["crates/ignore/src/walk.rs", [[488, 512, "WalkBuilder"]]]]}
+];
+const $ = (id) => document.getElementById(id);
+const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+const say = (t) => { $("say").textContent = t; };
+
+const CODES = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+const canvas = $("canvas"), box = $("map"), tip = $("tip");
+const maps = {};
+let sample = SAMPLES[0], view = null, focused = null;
+
+function load(id) {
+  maps[id] ??= fetch(`map/${id}.json`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .catch((e) => { delete maps[id]; throw e; });
+  return maps[id];
+}
+
+// Lines flow down each column and on to the next, at one scale for the whole repo.
+function layout(data) {
+  const W = box.clientWidth, H = box.clientHeight, GAP = 2;
+  const total = data.files.reduce((n, f) => n + f[1] + GAP, 0);
+  let h = Math.sqrt((W * H) / (total * 20)), per = Math.floor(H / h);
+  const cols = Math.ceil(total / per);
+  let at = 0;
+  const start = data.files.map((f) => { const s = at; at += f[1] + GAP; return s; });
+  return { data, W, H, h, per, colW: W / cols, start };
+}
+
+function draw() {
+  if (!view) return;
+  const { data, W, H, h, per, colW, start } = view, dpr = Math.min(devicePixelRatio || 1, 3);
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const c = canvas.getContext("2d"); c.scale(dpr, dpr);
+  const w = colW - Math.max(2, colW * .14), unit = w / 42;
+  const code = (from, to, first, style, thick) => {
+    c.fillStyle = style;
+    for (let i = from; i < to; i++) {
+      const o = (first + i) * 2, a = CODES.indexOf(data.shape[o]), b = CODES.indexOf(data.shape[o + 1]);
+      if (b <= a) continue;
+      const g = view.g + i;
+      c.fillRect(Math.floor(g / per) * colW + Math.min(a, 41) * unit, (g % per) * h, (Math.min(b, 42) - Math.min(a, 41)) * unit, h * thick);
+    }
+  };
+  const bar = (g, n, style, min) => {
+    c.fillStyle = style;
+    while (n > 0) {
+      const y = g % per, k = Math.min(n, per - y);
+      c.fillRect(Math.floor(g / per) * colW - 1, y * h - Math.max(0, min - k * h) / 2, w + 2, Math.max(min, k * h));
+      g += k; n -= k;
+    }
+  };
+  let first = 0;
+  data.files.forEach((f, i) => { view.g = start[i]; code(0, f[1], first, "#8a7fd8", .72); first += f[1]; });
+  data.files.forEach((f, i) => f[2].forEach((l) => bar(start[i] + l - 1, 1, "#ffb454", 1.6)));
+  first = 0;
+  data.files.forEach((f, i) => {
+    const hint = sample.hints.find((x) => x[0] === f[0]);
+    if (hint) for (const [a, b] of hint[1]) {
+      const on = !focused || focused === f[0];
+      bar(start[i] + a - 1, b - a + 1, on ? "#8df0bd" : "#4f7f9a", 5);
+      view.g = start[i]; code(a - 1, b, first, on ? "#2a1d86" : "#2a1d86aa", .6);
+    }
+    first += f[1];
   });
+}
+
+function show(s) {
+  sample = s; focused = null; tip.hidden = true;
+  document.querySelectorAll("[data-repo]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.repo === s.id));
+  $("prompt").textContent = s.prompt;
+  $("key").innerHTML = s.key;
+  $("hints").replaceChildren(...s.hints.map(([path, ranges]) => {
+    const li = el("li"), b = el("button"); b.type = "button"; b.dataset.path = path;
+    b.append(path + ":");
+    ranges.forEach(([a, z, name], i) => b.append((i ? ", " : "") + `${a}-${z} `, el("span", name)));
+    li.append(b); return li;
+  }));
+  canvas.setAttribute("aria-label", `All ${s.lines.toLocaleString("en")} lines of ${s.repo} drawn to scale. vexus marked ${s.hintLines} lines in ${s.hints.length} files.`);
+  load(s.id).then((d) => { if (sample === s) { box.hidden = false; view = layout(d); draw(); } })
+    .catch(() => { if (sample === s) { view = null; box.hidden = true; } });
+}
+document.querySelectorAll("[data-repo]").forEach((b) => b.addEventListener("click", () => {
+  show(SAMPLES.find((s) => s.id === b.dataset.repo)); say(`Showing ${b.textContent}`);
+}));
+
+const focusFile = (p) => { if (focused !== p) { focused = p; draw(); } };
+const hinted = (e) => e.target.closest("[data-path]")?.dataset.path ?? null;
+$("hints").addEventListener("pointerover", (e) => focusFile(hinted(e)));
+$("hints").addEventListener("pointerleave", () => focusFile(null));
+$("hints").addEventListener("focusin", (e) => focusFile(hinted(e)));
+$("hints").addEventListener("focusout", () => focusFile(null));
+$("hints").addEventListener("click", (e) => focusFile(hinted(e)));
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!view) return;
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const g = Math.floor(x / view.colW) * view.per + Math.floor(y / view.h);
+  let i = view.start.findIndex((s) => s > g); i = (i < 0 ? view.start.length : i) - 1;
+  const f = view.data.files[i], line = g - view.start[i] + 1;
+  if (!f || line > f[1] || line < 1) { tip.hidden = true; return; }
+  const range = sample.hints.find((h) => h[0] === f[0])?.[1].find(([a, b]) => line >= a - 2 && line <= b + 2);
+  tip.textContent = range ? `${f[0]}:${range[0]}-${range[1]} ${range[2]}` : `${f[0]}:${line}`;
+  tip.hidden = false;
+  tip.style.left = Math.max(0, Math.min(x + 14, view.W - tip.offsetWidth)) + "px";
+  tip.style.top = (y > 40 ? y - 36 : y + 18) + "px";
+});
+canvas.addEventListener("pointerleave", () => { tip.hidden = true; });
+new ResizeObserver(() => { if (view && box.clientWidth && box.clientWidth !== view.W) { view = layout(view.data); draw(); } }).observe(box);
+show(sample);
+
+const COMMANDS = {
+  unix: "curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | VEXUS_INIT=claude-code sh",
+  win: '$env:VEXUS_INIT = "claude-code"; irm https://raw.githubusercontent.com/faique43/vexus/main/install.ps1 | iex',
+  src: "cargo install --git https://github.com/faique43/vexus vexus-cli\nvexus init --agent claude-code",
+};
+function platform(os) {
+  $("cmd").textContent = COMMANDS[os];
+  document.querySelectorAll("[data-os]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.os === os));
+  document.querySelector(".steps li").textContent = os === "src"
+    ? "It builds the program with stable Rust, then sets up the repo."
+    : "It downloads the program and checks it against the release checksums.";
+}
+document.querySelectorAll("[data-os]").forEach((b) => b.addEventListener("click", () => platform(b.dataset.os)));
+if (/Windows/.test(navigator.userAgent)) platform("win");
+
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+  const target = $(b.dataset.copy);
+  try { await navigator.clipboard.writeText(target.textContent); b.textContent = "Copied"; }
+  catch { getSelection().selectAllChildren(target); b.textContent = "Selected"; }
+  say(b.textContent);
+  setTimeout(() => { b.textContent = "Copy"; }, 1800);
+}));
 </script>
 </body>
 </html>
