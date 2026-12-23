@@ -42,7 +42,7 @@ jobs:
           "$VEXUS_INSTALL_DIR/vexus" --version
       - name: Claude Code plugin hook
         shell: bash
-        run: sh plugin/scripts/test-prompt-hook.sh
+        run: sh .github/test-plugin-hook.sh
       - name: Install the latest release (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
