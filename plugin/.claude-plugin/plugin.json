@@ -1,11 +1,10 @@
 {
   "name": "vexus",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Tells Claude Code where to look in your repo before it starts grepping. A local prompt hook adds a few likely code locations to each prompt.",
   "author": { "name": "Faique Ahmad Khan", "url": "https://faique.dev" },
   "homepage": "https://faique43.github.io/vexus/",
   "repository": "https://github.com/faique43/vexus",
   "license": "MIT",
-  "network": { "hosts": ["raw.githubusercontent.com", "github.com", "release-assets.githubusercontent.com", "huggingface.co", "*.hf.co"] },
   "keywords": ["code-search", "context", "hooks", "semantic-search", "local"]
 }

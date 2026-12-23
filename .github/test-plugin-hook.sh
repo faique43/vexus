@@ -1,8 +1,8 @@
 #!/bin/sh
-# Checks when prompt-hook.sh runs vexus and when it stays quiet, with a stand-in
+# Checks when the plugin's prompt-hook.sh runs vexus and when it stays quiet, with a stand-in
 # program that echoes its arguments and input.
 set -eu
-hook="$(cd "$(dirname "$0")" && pwd)/prompt-hook.sh"
+hook="$(cd "$(dirname "$0")/.." && pwd)/plugin/scripts/prompt-hook.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/home/.local/bin" "$tmp/empty-home" "$tmp/bin" "$tmp/repo/.claude"

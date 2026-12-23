@@ -18,8 +18,12 @@ Then, once in each repo you want it in:
 That installs the `vexus` program if you don't have it and indexes the repo in
 the background. The hook does nothing in repos without an index.
 
-- **What runs:** `vexus hook prompt`, on your machine, on each prompt. Your code
-  and prompts aren't sent anywhere by vexus.
+- **What runs:** `scripts/prompt-hook.sh` on each prompt. It finds the `vexus`
+  program on your `PATH` or where its installer puts it, and runs
+  `vexus hook prompt` on your machine. That can also refresh the index in the
+  background. Your code and prompts aren't sent anywhere by vexus.
+- **What it reads:** the prompt and the repo's index. It also checks your Claude
+  Code settings files for a hook from `vexus init`, so it never adds hints twice.
 - **What's downloaded:** the program, from this project's GitHub releases, and a
   search model of about 160 MB from Hugging Face, once.
 - **To remove it:** `/plugin uninstall vexus@vexus`, then delete `.vexus/` in
