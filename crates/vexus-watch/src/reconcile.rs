@@ -167,6 +167,8 @@ fn reconcile_inner(
         }
     }
 
+    crate::history::update_history(root, store)?;
+
     // `reconcile_progress` is cleared by `finalize`, uniformly across every
     // exit path (including an `Err` from the `?`s above, which used to skip
     // a `delete_meta` call that lived here directly) — not here.

@@ -10,6 +10,12 @@
   held out for this test, a file the commit changed was among the hints 85% of
   the time instead of 81%. The first hint is the same one as before, and the
   effect on what a live session costs hasn't been measured.
+- **Hints learn from the repo's git history.** `vexus index` keeps the messages
+  and file lists of the last 3,000 commits in the local index, and files that
+  similar commits changed move up. On 590 prompts from 12 repos it was never
+  tuned on, a right file was among the hints 82.7% of the time instead of 79.0%.
+  How often the first hint is right didn't change measurably. Existing indexes
+  pick this up on their next refresh, with nothing to embed again.
 - **A hint into a definition over 150 lines points at the part that matched,**
   not the whole of it.
 - **`vexus status` says whether the Claude Code hook is installed** (#70).
@@ -24,9 +30,10 @@
 
 ### Eval
 
-- `vexus-eval history` scores hints on real commits: 1,077 of them from 29
-  public repos, split into repos for tuning and repos for confirming. The sets
-  before it had 31 and 34 prompts, too few to tell a gain from luck.
+- `vexus-eval history` scores hints on real commits: 1,973 prompts from 41
+  public repos, 423 of them the GitHub issue a commit closed, split into repos
+  for tuning and repos for confirming. The sets before it had 31 and 34 prompts,
+  too few to tell a gain from luck.
 
 ## v0.5.2 — hints find the right file more often
 

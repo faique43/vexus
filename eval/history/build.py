@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Builds a hint-ranking benchmark out of public git history.
 
-Each task is a real commit: its message is the prompt, and the source files it
-changed are the answer, down to the lines. The repo is indexed at the commit before its oldest
-task, so no index holds a fix it's asked about.
+Each task is a real commit. The prompt is its message, or the issue it closed,
+and the source files it changed are the answer, down to the lines. The repo is
+indexed at the commit before its oldest task, so no index holds a fix it's
+asked about.
 
-  build.py tasks    clone, pick tasks, check each repo out at its base
-  build.py index    index every repo that isn't yet with $VEXUS_BIN, two at a
-                    time. Takes about 20 minutes. To index one again, after a
-                    change to chunking or embedding, delete its .vexus.
+The two kinds of prompt answer different questions. There are more messages, but
+their authors knew the fix, and wrote the repo's history in the same words.
+Issues are what a user would paste.
+
+  build.py tasks    clone, pick tasks, check each repo out at its base. Reads
+                    issues through `gh`, which has to be signed in.
+  build.py index    index every repo with $VEXUS_BIN, two at a time. Takes about
+                    25 minutes, or seconds if they already are. To index one
+                    from scratch, after a change to chunking, delete its .vexus.
 
 Then: cargo run --release -p vexus-eval -- history
 
@@ -27,12 +33,16 @@ WORK = os.environ.get("VEXUS_HISTORY_WORK", os.path.expanduser("~/.cache/vexus-e
 BIN = os.environ.get("VEXUS_BIN", "vexus")
 DEV = ["fastify/fastify", "encode/httpx", "caddyserver/caddy", "tokio-rs/axum", "jhy/jsoup",
        "sinatra/sinatra", "psf/black", "serilog/serilog", "nestjs/nest", "pallets/click", "gin-gonic/gin",
-       "BurntSushi/ripgrep", "google/gson", "guzzle/guzzle", "honojs/hono", "jqlang/jq", "casey/just"]
-TEST = ["celery/celery", "spf13/cobra", "junegunn/fzf", "sharkdp/bat", "mockito/mockito", "rack/rack",
-        "Seldaek/monolog", "tmux/tmux", "koajs/koa", "App-vNext/Polly", "marshmallow-code/marshmallow", "axios/axios"]
+       "BurntSushi/ripgrep", "google/gson", "guzzle/guzzle", "honojs/hono", "jqlang/jq", "casey/just",
+       "celery/celery", "spf13/cobra", "junegunn/fzf", "sharkdp/bat", "mockito/mockito", "rack/rack",
+       "Seldaek/monolog", "tmux/tmux", "koajs/koa", "App-vNext/Polly", "marshmallow-code/marshmallow", "axios/axios"]
+TEST = ["pallets/flask", "psf/requests", "pallets/jinja", "labstack/echo", "go-chi/chi", "clap-rs/clap",
+        "sharkdp/fd", "puma/puma", "slimphp/Slim", "FluentValidation/FluentValidation", "libuv/libuv", "colinhacks/zod"]
 PER_REPO = 40
 # Commits looked through for them. Further back, the base stops resembling the repo.
 WINDOW = 1500
+# Commits after the base looked through for ones that closed an issue.
+ISSUE_WINDOW = 250
 
 SOURCE = re.compile(r"\.(py|js|mjs|cjs|ts|tsx|jsx|go|rs|java|rb|php|c|h|cs)$")
 NOT_CORE = re.compile(r"(^|/)(tests?|__tests__|specs?|test[-_]\w+|\w+[-_]tests?|examples?|samples?|docs?|benchmarks?|bench|"
@@ -121,13 +131,65 @@ def pick(slug):
     for t in picked:
         t["files"] = [f for f in t["files"] if f in present]
     picked = [t for t in picked if t["files"]]
+    picked += pick_issues(slug, base)
     prefetch(repo, base, picked)
     for t in picked:
-        t.pop("parent")
+        t.pop("parent", None)
         t["spans"] = {f: changed_spans(repo, base, t["sha"], f) for f in t["files"]}
         t["split"] = "dev" if slug in DEV else "test"
     git(repo, "checkout", "-q", "--detach", "-f", base)
     return repo, base, picked
+
+
+def ask_github(slug, numbers):
+    """`numbers` as issues: an issue as itself, a pull request as the one it closes."""
+    owner, name = slug.split("/")
+    fields = "number title body"
+    asks = " ".join(f"n{n}: issueOrPullRequest(number: {n}) {{ ... on Issue {{ {fields} }} ... on PullRequest "
+                    f"{{ closingIssuesReferences(first: 1) {{ nodes {{ {fields} }} }} }} }}" for n in numbers)
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {asks} }} }}'
+    # A number that is neither fails the command and leaves the others in its output.
+    done = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], capture_output=True, text=True)
+    try:
+        answers = json.loads(done.stdout)["data"]["repository"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        raise RuntimeError(f"{slug}: gh: {done.stderr.strip()}")
+    found = {}
+    for key, answer in answers.items():
+        if answer and "closingIssuesReferences" in answer:
+            answer = next(iter(answer["closingIssuesReferences"]["nodes"]), None)
+        if answer:
+            found[int(key[1:])] = answer
+    return found
+
+
+def pick_issues(slug, base):
+    """Tasks whose prompt is the issue a commit after `base` closed."""
+    repo = slug.split("/")[1]
+    present = set(git(repo, "ls-tree", "-r", "--name-only", base).splitlines())
+    log = git(repo, "log", "--reverse", "--no-merges", "--no-renames", "--name-only", "--format=%x1e%H%x1f%B%x1f",
+              f"{base}..origin/HEAD")
+    commits = []
+    for record in log.split("\x1e")[1:]:
+        sha, message, names = record.split("\x1f", 2)
+        src = [p for p in names.split("\n") if p in present and SOURCE.search(p) and not NOT_CORE.search(p)]
+        numbers = [int(n) for n in re.findall(r"#(\d{1,6})\b", message)][:4]
+        if 1 <= len(src) <= 3 and numbers:
+            commits.append((sha, src, numbers))
+    commits = commits[:ISSUE_WINDOW]
+    numbers = sorted({n for _, _, asked in commits for n in asked})
+    issues = {}
+    for at in range(0, len(numbers), 40):
+        issues.update(ask_github(slug, numbers[at:at + 40]))
+    picked, seen = [], set()
+    for sha, src, asked in commits:
+        issue = next((issues[n] for n in asked if n in issues), None)
+        if not issue or issue["number"] in seen or len(issue["body"]) < 40:
+            continue
+        seen.add(issue["number"])
+        body = re.sub(r"<!--.*?-->", "", issue["body"], flags=re.S).strip()
+        picked.append(dict(repo=repo, sha=sha, kind="issue", prompt=f"{issue['title']}\n\n{body}"[:6000], files=src))
+    return picked[:PER_REPO]
 
 
 def tasks():
@@ -136,12 +198,10 @@ def tasks():
     with open(f"{WORK}/tasks.json", "w") as f:
         json.dump([t for _, _, found in done for t in found], f, indent=1)
     for repo, base, found in done:
-        print(f"{repo:10} {base[:10]} {len(found):3} tasks, {sum(t['kind'] == 'long' for t in found)} long")
+        print(f"{repo:10} {base[:10]} {len(found):3} tasks, {sum(t['kind'] == 'issue' for t in found)} issues")
 
 
 def index_one(repo):
-    if os.path.isfile(f"{WORK}/repos/{repo}/.vexus/refreshed"):
-        return
     done = subprocess.run([BIN, "index", f"{WORK}/repos/{repo}"], capture_output=True, text=True)
     print(repo, done.returncode, done.stdout.strip().splitlines()[-1:], flush=True)
 

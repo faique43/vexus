@@ -327,6 +327,8 @@ vexus serve    MCP over stdio + debounced file watcher + startup reconcile
 
 - **Hybrid retrieval.** Vector KNN and BM25 keyword results fused with
   reciprocal rank fusion — semantic recall without losing exact-name precision.
+- **Git history.** Hints move up files that past commits with similar messages
+  changed. The last 3,000 commits are read from your checkout into the index.
 - **Graph expansion.** `explore` doesn't just return matches; it walks one hop
   through callees and callers, plus what the top match's callers also call.
 - **Honest freshness.** When the index is reconciling or degraded, every tool

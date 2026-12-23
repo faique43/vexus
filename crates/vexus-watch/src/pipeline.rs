@@ -216,6 +216,7 @@ pub fn index_repo(root: &Path, store: &mut Store) -> Result<IndexReport> {
     }
 
     store.resolve_all_edges()?;
+    crate::history::update_history(root, store)?;
 
     // Persisted so a later `status` call (possibly in a different process,
     // e.g. the MCP server) can report "skipped files" from the *last* run

@@ -25,6 +25,14 @@ const SEARCH_CANDIDATES: u32 = 40;
 /// A definition longer than this is pointed at by the part that matched.
 /// Nobody should read a 2,000 line class to find one method.
 const MAX_HINT_LINES: u32 = 150;
+/// How much a file's place among those that similar commits changed counts,
+/// against its place in the search. On the dev repos in `eval/history` every
+/// weight from 0.1 to 0.5 put more of the right files among the hints than
+/// leaving history out, for commit messages and for issues. From 0.4 up with a
+/// `HISTORY_RRF_K` of 10 it started to cost right first hints on some repos,
+/// and 5 didn't.
+const HISTORY_WEIGHT: f64 = 0.4;
+const HISTORY_RRF_K: f64 = 5.0;
 const MIN_TERM_CHARS: usize = 3;
 const MAX_PROMPT_CHARS: usize = 20_000;
 
@@ -104,7 +112,7 @@ const REPORT_WORDS: &[&str] = &[
 
 /// How many places in each file the prompt hook shows, best file first: about
 /// 100 tokens. A path costs more than a place in it, so naming a second
-/// function beats repeating the path. On the 438 held-out prompts in
+/// function beats repeating the path. On 438 held-out prompts from
 /// `eval/history`, four single lines held a file the fix changed 81% of the
 /// time, and this 85%.
 pub const SHOWN_PER_FILE: [usize; 4] = [3, 2, 1, 1];
@@ -148,6 +156,30 @@ fn by_file(hints: impl IntoIterator<Item = Hint>) -> Vec<FileHints> {
         }
     }
     files
+}
+
+/// Moves up the files that commits like the prompt changed, `changed`, best
+/// first. Files the prompt names keep their place at the top. History only
+/// reorders what search found: letting it add files gained almost nothing.
+fn rank_with_history(files: &mut [FileHints], changed: &[String]) {
+    let named = files
+        .iter()
+        .take_while(|file| file.hints.iter().any(|h| h.named))
+        .count();
+    let reciprocal = |rank: usize| 1.0 / (HISTORY_RRF_K + rank as f64);
+    let mut scored: Vec<(f64, FileHints)> = files[named..]
+        .iter()
+        .enumerate()
+        .map(|(rank, file)| {
+            let history = changed.iter().position(|path| *path == file.path);
+            let score = reciprocal(rank) + HISTORY_WEIGHT * history.map_or(0.0, reciprocal);
+            (score, file.clone())
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (slot, (_, file)) in files[named..].iter_mut().zip(scored) {
+        *slot = file;
+    }
 }
 
 /// The start of `prompt`. A pasted log can run to megabytes, and a report says
@@ -347,6 +379,7 @@ impl Store {
         }
         hints.extend(self.search_hints(prompt, query_vec, knn_floor)?);
         let mut files = by_file(hints);
+        rank_with_history(&mut files, &self.files_changed_for(&focus_query(prompt))?);
         files.truncate(limit);
         Ok(files)
     }
@@ -428,6 +461,35 @@ mod tests {
             [("a.py", vec!["one", "three"]), ("b.py", vec!["two"])]
         );
         assert!(files[0].hints[0].named, "the first mention is the one kept");
+    }
+
+    fn unnamed(paths: &[&str]) -> Vec<FileHints> {
+        by_file(paths.iter().map(|path| hint(path, "f", false)))
+    }
+
+    fn paths(files: &[FileHints]) -> Vec<&str> {
+        files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_file_similar_commits_changed_moves_up() {
+        let mut files = unnamed(&["a.py", "b.py", "c.py"]);
+        rank_with_history(&mut files, &["c.py".into(), "elsewhere.py".into()]);
+        assert_eq!(paths(&files), ["c.py", "a.py", "b.py"]);
+    }
+
+    #[test]
+    fn a_named_file_stays_ahead_of_history() {
+        let mut files = by_file([hint("a.py", "f", true), hint("b.py", "f", false)]);
+        rank_with_history(&mut files, &["b.py".into()]);
+        assert_eq!(paths(&files), ["a.py", "b.py"]);
+    }
+
+    #[test]
+    fn no_history_changes_nothing() {
+        let mut files = unnamed(&["a.py", "b.py", "c.py"]);
+        rank_with_history(&mut files, &[]);
+        assert_eq!(paths(&files), ["a.py", "b.py", "c.py"]);
     }
 
     #[test]

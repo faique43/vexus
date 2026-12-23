@@ -66,7 +66,7 @@ pub fn content_terms(query: &str) -> Vec<&str> {
 /// double-quoted, OR-joined, without stopwords. A query of nothing but
 /// stopwords keeps them, since `once` and `from` can also be names. Empty
 /// input → None.
-fn sanitize_fts(query: &str) -> Option<String> {
+pub(crate) fn sanitize_fts(query: &str) -> Option<String> {
     let mut terms = content_terms(query);
     if terms.is_empty() {
         terms = query_terms(query).collect();
