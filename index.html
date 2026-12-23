@@ -189,16 +189,17 @@ footer :focus-visible { outline-color: var(--mint); }
 
 <main>
 <section id="install"><div class="wrap cols">
-  <div><h2>Install it in one repo</h2><p class="lede">Run this from inside the repo. Then start Claude Code there as usual.</p></div>
+  <div><h2>Install it</h2><p class="lede" id="where">Run these in Claude Code, from inside your repo. Run the second one again in each other repo you want it in.</p></div>
   <div class="body">
-    <div class="os" role="group" aria-label="Platform"><button type="button" data-os="unix" aria-pressed="true">macOS and Linux</button><button type="button" data-os="win" aria-pressed="false">Windows</button><button type="button" data-os="src" aria-pressed="false">From source</button></div>
-    <div class="cmd"><pre id="cmd">curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | VEXUS_INIT=claude-code sh</pre><button type="button" data-copy="cmd">Copy</button></div>
+    <div class="os" role="group" aria-label="Platform"><button type="button" data-os="plugin" aria-pressed="true">Claude Code plugin</button><button type="button" data-os="unix" aria-pressed="false">macOS and Linux</button><button type="button" data-os="win" aria-pressed="false">Windows</button><button type="button" data-os="src" aria-pressed="false">From source</button></div>
+    <div class="cmd"><pre id="cmd">/plugin install vexus --marketplace faique43/vexus
+/vexus:setup</pre><button type="button" data-copy="cmd">Copy</button></div>
     <ol class="steps">
       <li>It downloads the program and checks it against the release checksums.</li>
-      <li>It adds a prompt hook to <code>.claude/settings.json</code>. Claude Code may ask you to approve it.</li>
+      <li id="hook">The plugin supplies the prompt hook. It does nothing in repos you haven’t set up.</li>
       <li>It indexes the repo in the background. The first index also downloads a search model, about 160 MB, once. Hints start when indexing finishes.</li>
     </ol>
-    <p>Older setups and pinned versions are in the <a href="https://github.com/faique43/vexus#install">install guide</a>.</p>
+    <p>The one-line plugin command needs Claude Code 2.1.275 or later. For older versions and other setups, see the <a href="https://github.com/faique43/vexus#install">install guide</a>.</p>
   </div>
 </div></section>
 
@@ -233,7 +234,7 @@ footer :focus-visible { outline-color: var(--mint); }
 </div></section>
 
 <section class="band"><div class="wrap cols">
-  <div><h2>Watch it in 21 seconds</h2><p class="lede">With sound. The video was made with version 0.5.0, so it quotes that version’s results and lists one place per line. Newer versions group them by file.</p></div>
+  <div><h2>Watch it in 21 seconds</h2><p class="lede">With sound. It replays one recorded test session on Express, then shows the results.</p></div>
   <video controls playsinline preload="metadata" poster="poster.jpg" width="1920" height="1080" aria-label="vexus demo video"><source src="vexus-demo.mp4" type="video/mp4"><a href="vexus-demo.mp4">Download the demo (mp4)</a></video>
 </div></section>
 
@@ -382,6 +383,7 @@ new ResizeObserver(() => { if (view && box.clientWidth && box.clientWidth !== vi
 show(sample);
 
 const COMMANDS = {
+  plugin: "/plugin install vexus --marketplace faique43/vexus\n/vexus:setup",
   unix: "curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | VEXUS_INIT=claude-code sh",
   win: '$env:VEXUS_INIT = "claude-code"; irm https://raw.githubusercontent.com/faique43/vexus/main/install.ps1 | iex',
   src: "cargo install --git https://github.com/faique43/vexus vexus-cli\nvexus init --agent claude-code",
@@ -392,9 +394,13 @@ function platform(os) {
   document.querySelector(".steps li").textContent = os === "src"
     ? "It builds the program with stable Rust, then sets up the repo."
     : "It downloads the program and checks it against the release checksums.";
+  $("where").textContent = os === "plugin"
+    ? "Run these in Claude Code, from inside your repo. Run the second one again in each other repo you want it in."
+    : "Run this in a terminal, from inside the repo. Then start Claude Code there as usual.";
+  if (os === "plugin") $("hook").textContent = "The plugin supplies the prompt hook. It does nothing in repos you haven’t set up.";
+  else $("hook").replaceChildren("It adds a prompt hook to ", el("code", ".claude/settings.json"), ". Claude Code may ask you to approve it.");
 }
 document.querySelectorAll("[data-os]").forEach((b) => b.addEventListener("click", () => platform(b.dataset.os)));
-if (/Windows/.test(navigator.userAgent)) platform("win");
 
 document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
   const target = $(b.dataset.copy);
