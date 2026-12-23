@@ -144,6 +144,35 @@ distinct files, plus every miss. It's advisory: there's no baseline, and CI only
 prints it. Read it with the size of the fixtures in mind, since on a few dozen
 files the top 5 is a good share of the repository.
 
+### Real commits: `history`
+
+```bash
+python3 eval/history/build.py tasks    # clone 29 repos, pick commits: under a minute
+python3 eval/history/build.py index    # index them: about 25 minutes, once
+cargo run --release -p vexus-eval -- history --tag main
+# change the ranking, then
+cargo run --release -p vexus-eval -- history --tag mine --baseline main
+```
+
+The benchmark for ranking changes to the prompt hook. Each prompt is a real
+commit's message, and the answer is what that commit changed, in a repo indexed
+from before it. A run takes seconds and reports how often a changed file came
+first, how often one was shown at all, and how often a line range shown touched
+a changed line (`spot`). `--keyword` scores a build without the model.
+
+Tune on the default `dev` split. Run `--split test` once, to confirm. This
+matters: the first change measured here gained 7 points on the repos it was
+tuned on and 1 on the rest. A test split that has been used to make a choice
+belongs in `DEV`, with fresh repos in `TEST`.
+
+Commit messages aren't prompts, so read the scores as a comparison between two
+rankings, not as how often hints are right in a session. Many commits can't be
+placed by anyone ("fix lints"), and a file that would have been useful to read
+but wasn't changed counts as a miss.
+
+Tasks come from each repo's latest commits at the time of cloning, so compare
+runs only on one machine's copy.
+
 ### Pre-release: `--real --check`
 
 The keyword-only gate never touches a downloaded model and never runs against

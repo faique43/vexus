@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Hints cover four files instead of four places.** Four lines often went to
+  one file. Now each line is a file with up to three places in it, the best
+  file getting the most, for about 30 more tokens. On 438 commits from 12 repos
+  held out for this test, a file the commit changed was among the hints 85% of
+  the time instead of 81%. The first hint is the same one as before, and the
+  effect on what a live session costs hasn't been measured.
+- **A hint into a definition over 150 lines points at the part that matched,**
+  not the whole of it.
+- **`vexus status` says whether the Claude Code hook is installed** (#70).
+
+### Fixed
+
+- **`vexus init` without a path no longer says "Start Claude Code from ..".** It
+  names the directory (#69).
+- **Two processes opening a new index at the same moment no longer fail or wipe
+  it.** `vexus status` right after `vexus init` could stop with "table meta
+  already exists", or delete the index that `init` had just started building.
+
+### Eval
+
+- `vexus-eval history` scores hints on real commits: 1,077 of them from 29
+  public repos, split into repos for tuning and repos for confirming. The sets
+  before it had 31 and 34 prompts, too few to tell a gain from luck.
+
 ## v0.5.2 — hints find the right file more often
 
 Upgrading embeds each index again, once, in the background. On a large repo

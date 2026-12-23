@@ -95,6 +95,9 @@ cargo run --release -p vexus-eval -- bless      # rewrites eval/baseline-mock.js
 If you add fixture code or queries, `eval_corpora_validation.rs` enforces that
 every qualname in the YAML resolves to a real, unambiguous symbol.
 
+Changing how the prompt hook ranks or shows hints? Measure it on real commits
+with [`vexus-eval history`](eval/README.md#real-commits-history).
+
 ## A warning about the perf harness
 
 `cargo run --release -p vexus-eval -- perf` defaults to the **mock** embedder,
