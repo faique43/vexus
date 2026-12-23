@@ -5,6 +5,8 @@ use rusqlite::{Connection, OpenFlags};
 
 pub const SCHEMA_VERSION: &str = "5";
 const SCHEMA: &str = include_str!("schema.sql");
+/// How long to wait for another process's lock on the index.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 static VEC_INIT: std::sync::Once = std::sync::Once::new();
 
@@ -81,28 +83,28 @@ pub fn embed_text(path: &str, qualname: &str, content: &str) -> String {
     format!("{path}\n{qualname}\n{content}")
 }
 
+fn is_locked(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         register_sqlite_vec();
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut conn = Connection::open(path)?;
+        let mut conn = Self::connect(path)?;
         if !Self::version_ok(&conn) {
             drop(conn);
             Self::remove_db_files(path)?;
-            conn = Connection::open(path)?;
+            conn = Self::connect(path)?;
         }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::use_wal(&conn)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        // Finding I8: without this, two writers racing for the same SQLite
-        // lock (e.g. a `vexus serve` writer thread and a concurrently
-        // launched `vexus index`) get an immediate `SQLITE_BUSY` instead of
-        // a bounded wait — 5s is generous enough to ride out any single
-        // write transaction this codebase does, without hanging indefinitely
-        // if something is actually stuck.
-        conn.pragma_update(None, "busy_timeout", 5000)?;
-        Self::init_if_empty(&conn)?;
+        Self::init_if_empty(&mut conn)?;
         let vec_available = conn
             .query_row("SELECT vec_version()", [], |_| Ok(()))
             .is_ok();
@@ -111,6 +113,33 @@ impl Store {
             vec_available,
             vec_table_cached: std::cell::Cell::new(None),
         })
+    }
+
+    /// A connection that waits for locks. Without the timeout, two writers
+    /// racing for the same SQLite lock (e.g. a `vexus serve` writer thread and
+    /// a concurrently launched `vexus index`) get an immediate `SQLITE_BUSY`;
+    /// 5s rides out any single write transaction this codebase does, without
+    /// hanging indefinitely if something is stuck. It's set before anything
+    /// reads the file, because `version_ok` takes an error for a corrupt index.
+    fn connect(path: &Path) -> Result<Connection> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(LOCK_WAIT)?;
+        Ok(conn)
+    }
+
+    /// SQLite doesn't apply the busy timeout to a file's switch to WAL: when
+    /// two connections switch a new file at once, one fails immediately. So
+    /// this waits here.
+    fn use_wal(conn: &Connection) -> Result<()> {
+        let deadline = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match conn.pragma_update(None, "journal_mode", "WAL") {
+                Err(e) if is_locked(&e) && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                result => return Ok(result?),
+            }
+        }
     }
 
     /// Opens an existing index read-only: no schema init, no corrupt-rebuild
@@ -139,7 +168,7 @@ impl Store {
         // Finding I8: a read-only connection can still hit SQLITE_BUSY
         // establishing its WAL read snapshot while a writer holds the lock
         // mid-transaction — worth a bounded wait here too, same as `open`.
-        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.busy_timeout(LOCK_WAIT)?;
         let vec_available = conn
             .query_row("SELECT vec_version()", [], |_| Ok(()))
             .is_ok();
@@ -414,17 +443,10 @@ impl Store {
     /// "not ok" so `open` falls through to delete-and-rebuild rather than
     /// propagating the error and leaving the store permanently unusable.
     fn version_ok(conn: &Connection) -> bool {
-        let has_meta: Result<i64, rusqlite::Error> = conn.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'meta'",
-            [],
-            |r| r.get(0),
-        );
-        let has_meta = match has_meta {
-            Ok(n) => n,
-            Err(_) => return false,
-        };
-        if has_meta == 0 {
-            return true; // fresh file, nothing to mismatch
+        match Self::has_meta(conn) {
+            Ok(true) => {}
+            Ok(false) => return true, // fresh file, nothing to mismatch
+            Err(e) => return is_locked(&e), // in use isn't corrupt
         }
         let v: Option<String> = conn
             .query_row(
@@ -436,20 +458,31 @@ impl Store {
         v.as_deref() == Some(SCHEMA_VERSION)
     }
 
-    fn init_if_empty(conn: &Connection) -> Result<()> {
-        let has_meta: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'meta'",
-            [],
-            |r| r.get(0),
-        )?;
-        if has_meta == 0 {
-            conn.execute_batch(SCHEMA)?;
-            conn.execute(
+    /// Creates the schema in one transaction that takes the write lock before
+    /// looking, so two processes opening a new index can't both create it, and
+    /// none sees tables without a version and deletes them as incompatible.
+    fn init_if_empty(conn: &mut Connection) -> Result<()> {
+        if Self::has_meta(conn)? {
+            return Ok(());
+        }
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !Self::has_meta(&tx)? {
+            tx.execute_batch(SCHEMA)?;
+            tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
                 [SCHEMA_VERSION],
             )?;
         }
+        tx.commit()?;
         Ok(())
+    }
+
+    fn has_meta(conn: &Connection) -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT count(*) > 0 FROM sqlite_master WHERE name = 'meta'",
+            [],
+            |r| r.get(0),
+        )
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
@@ -716,6 +749,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processes_opening_a_new_index_at_once_share_it() {
+        for _ in 0..30 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("index.db");
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for i in 0..8 {
+                    let (path, start) = (&path, &start);
+                    s.spawn(move || {
+                        start.wait();
+                        let mut store = Store::open(path).unwrap();
+                        store.set_meta(&format!("opener{i}"), "x").unwrap();
+                    });
+                }
+            });
+            // An opener that deleted the file under the others would lose
+            // what they wrote.
+            let store = Store::open(&path).unwrap();
+            for i in 0..8 {
+                assert!(store.meta(&format!("opener{i}")).unwrap().is_some());
+            }
+        }
+    }
 
     #[test]
     fn open_creates_schema_and_version() {

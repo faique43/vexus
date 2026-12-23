@@ -5,22 +5,22 @@
 //! get. It has no baseline and can't fail anything: a set this small moves too
 //! much on one prompt to gate on.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use vexus_core::locate::Hint;
+use vexus_core::locate::FileHints;
 use vexus_embed::Embedder;
 use vexus_mcp::state::AppState;
 
 use crate::corpus::index_into_temp_state;
 
 /// What the hook asks `locate` for, in `vexus-cli`'s `prompt_hook`.
-const LOCATED_HINTS: usize = 8;
+pub const LOCATED_FILES: usize = 8;
 /// How much of a prompt the hook embeds.
-const EMBEDDED_PROMPT_CHARS: usize = 1200;
+pub const EMBEDDED_PROMPT_CHARS: usize = 1200;
 /// Long enough to tell one prompt from another in the list of misses.
 const MISS_PROMPT_CHARS: usize = 70;
 
@@ -37,21 +37,9 @@ pub fn load_prompts(path: &Path) -> Result<Vec<PromptCase>> {
     serde_yaml::from_str(&yaml).with_context(|| format!("parse {}", path.display()))
 }
 
-/// The distinct files among `hints`, best first.
-fn ranked_files(hints: &[Hint]) -> Vec<&str> {
-    let mut seen = HashSet::new();
-    hints
-        .iter()
-        .map(|hint| hint.path.as_str())
-        .filter(|path| seen.insert(*path))
-        .collect()
-}
-
 /// 0-based position of the first file `wanted` names.
-fn rank_of(ranked: &[&str], wanted: &[String]) -> Option<usize> {
-    ranked
-        .iter()
-        .position(|path| wanted.iter().any(|w| w == path))
+pub fn rank_of(files: &[FileHints], wanted: &[String]) -> Option<usize> {
+    files.iter().position(|file| wanted.contains(&file.path))
 }
 
 /// How many prompts landed the right file within each cutoff.
@@ -101,7 +89,7 @@ fn locate_prompt(
     state: &AppState,
     embedder: Option<&Arc<dyn Embedder>>,
     prompt: &str,
-) -> Result<Vec<Hint>> {
+) -> Result<Vec<FileHints>> {
     let opening: String = prompt.chars().take(EMBEDDED_PROMPT_CHARS).collect();
     let query_vec = match embedder {
         Some(embedder) => embedder.embed(&[opening.as_str()])?.pop(),
@@ -111,7 +99,7 @@ fn locate_prompt(
     let store = state
         .lock_store_fresh()
         .map_err(|msg| anyhow::anyhow!("{msg}"))?;
-    store.locate(prompt, query_vec.as_deref(), floor, LOCATED_HINTS)
+    store.locate(prompt, query_vec.as_deref(), floor, LOCATED_FILES)
 }
 
 pub fn score_prompts(
@@ -129,9 +117,8 @@ pub fn score_prompts(
         let root = eval_root.join("corpora").join(corpus);
         let (state, _db_dir) = index_into_temp_state(&root, embedder)?;
         for case in cases.iter().filter(|c| c.corpus == corpus) {
-            let hints = locate_prompt(&state, embedder, &case.prompt)?;
-            let ranked = ranked_files(&hints);
-            let rank = rank_of(&ranked, &case.files);
+            let located = locate_prompt(&state, embedder, &case.prompt)?;
+            let rank = rank_of(&located, &case.files);
             for scope in [corpus, case.kind.as_str(), "overall"] {
                 report.tallies.entry(scope.into()).or_default().record(rank);
             }
@@ -140,7 +127,7 @@ pub fn score_prompts(
                     corpus: corpus.to_string(),
                     prompt: case.prompt.chars().take(MISS_PROMPT_CHARS).collect(),
                     wanted: case.files.join(" or "),
-                    got: ranked.iter().take(3).map(|p| p.to_string()).collect(),
+                    got: located.iter().take(3).map(|f| f.path.clone()).collect(),
                 });
             }
         }
@@ -178,15 +165,12 @@ pub fn print_report(mode: &str, report: &PromptReport) {
 mod tests {
     use super::*;
 
-    fn hint(path: &str) -> Hint {
-        Hint {
+    fn located(paths: &[&str]) -> Vec<FileHints> {
+        let file = |path: &&str| FileHints {
             path: path.to_string(),
-            qualname: format!("{path}.symbol"),
-            sig: None,
-            start_line: 1,
-            end_line: 2,
-            named: false,
-        }
+            hints: Vec::new(),
+        };
+        paths.iter().map(file).collect()
     }
 
     fn eval_root() -> std::path::PathBuf {
@@ -194,16 +178,13 @@ mod tests {
     }
 
     #[test]
-    fn files_rank_once_each_in_hint_order() {
-        let hints = [hint("a.py"), hint("a.py"), hint("b.py"), hint("a.py")];
-        assert_eq!(ranked_files(&hints), ["a.py", "b.py"]);
-    }
-
-    #[test]
     fn any_named_file_counts_and_the_best_one_sets_the_rank() {
         let wanted = vec!["c.py".to_string(), "b.py".to_string()];
-        assert_eq!(rank_of(&["a.py", "b.py", "c.py"], &wanted), Some(1));
-        assert_eq!(rank_of(&["a.py"], &wanted), None);
+        assert_eq!(
+            rank_of(&located(&["a.py", "b.py", "c.py"]), &wanted),
+            Some(1)
+        );
+        assert_eq!(rank_of(&located(&["a.py"]), &wanted), None);
     }
 
     #[test]

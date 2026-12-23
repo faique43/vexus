@@ -735,3 +735,49 @@ fn init_generic_prints_to_stdout() {
         "no .claude directory should be created"
     );
 }
+
+/// The path defaults to ".", and a full stop after it reads as "..".
+#[test]
+fn init_without_a_path_names_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    Command::cargo_bin("vexus")
+        .unwrap()
+        .env("VEXUS_EMBEDDER", "none")
+        .current_dir(dir.path())
+        .args(["init", "--agent", "claude-code"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Start Claude Code from /")
+                .or(predicate::str::is_match(r"Start Claude Code from [A-Z]:\\").unwrap())
+                .and(predicate::str::contains("from ..").not()),
+        );
+}
+
+fn status(root: &std::path::Path) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("vexus")
+        .unwrap()
+        .env("VEXUS_EMBEDDER", "none")
+        .args(["status", root.to_str().unwrap()])
+        .assert()
+        .success()
+}
+
+#[test]
+fn status_says_whether_the_hook_is_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    status(dir.path()).stdout(predicate::str::contains("hook: not installed (run:"));
+    init_claude_code(dir.path(), &[]).success();
+    status(dir.path()).stdout(predicate::str::contains(
+        "hook: installed (.claude/settings.json)",
+    ));
+}
+
+#[test]
+fn status_survives_malformed_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".claude/settings.json", "{not json");
+    status(dir.path()).stdout(predicate::str::contains(
+        "hook: unknown (couldn't read .claude/settings.json)",
+    ));
+}
