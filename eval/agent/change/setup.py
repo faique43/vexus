@@ -3,7 +3,7 @@
 
   setup.py repos    pinned Express and NestJS, seeded bugs, runtime deps
   setup.py real     NestJS at each bug's pre-fix commit, with its issue text
-  setup.py index    index everything with $VEXUS_BIN
+  setup.py index    index everything with $VEXUS_BIN, then drop its git history
   setup.py large    a repo far bigger than NestJS, from recent real fixes
 
 Needs git, gh, bun and node. `real` runs each maintainer spec before and after
@@ -53,7 +53,6 @@ def repos():
             open(f"{path}/{rel}", "w").write(text.replace(good, bad))
         if repo == "express":
             sh("bun install --production --ignore-scripts --no-save", cwd=path)
-        fresh_git(path)
 
 
 def spec_passes(path, specs):
@@ -80,6 +79,9 @@ def real():
     if not os.path.isdir(FULL):
         sh(f"git clone -q --filter=blob:none https://github.com/nestjs/nest {FULL}")
         sh("bun install --ignore-scripts --no-save", cwd=FULL)
+    # `index` turns each worktree into a repo of its own. Forget those, so one
+    # deleted since can be added again.
+    sh("git worktree prune", cwd=FULL)
     specs = json.load(open(f"{HERE}/real_tasks.json"))
     valid = []
     for t in specs:
@@ -98,18 +100,22 @@ def real():
             issue = json.loads(sh(f"gh issue view {t['issue'][0]} -R nestjs/nest --json title,body").stdout)
             t["prompt"] = f"{issue['title']}\n\n{issue['body'][:3000]}"
             valid.append(t)
-            fresh_git(path)
-    sh("git worktree prune", cwd=FULL)
     json.dump(valid, open(f"{REAL}/tasks.json", "w"), indent=1)
     print(len(valid), "of", len(specs), "tasks valid")
 
 
 def index_one(path, seed=None):
+    """Indexes `path` with the history up to its commit, as a user's index has
+    it, then drops that history. Indexing again would lose it for good."""
+    if os.path.isfile(f"{path}/.vexus/refreshed") and sh("git rev-list --count HEAD", cwd=path).stdout.strip() == "1":
+        print(os.path.relpath(path, WORK), "already indexed", flush=True)
+        return
     if seed:
         shutil.rmtree(f"{path}/.vexus", ignore_errors=True)
         shutil.copytree(seed, f"{path}/.vexus")
     out = sh(f"{BIN} index . 2>/dev/null | tail -2", cwd=path, timeout=3000).stdout.strip().replace("\n", " | ")
     print(os.path.relpath(path, WORK), out, flush=True)
+    fresh_git(path)
 
 
 def index():
@@ -148,7 +154,6 @@ def large():
         if not issue.get("body"):
             continue
         t["prompt"] = f"{issue['title']}\n\n{issue['body'][:3000]}"
-        fresh_git(path)
         index_one(path, f"{LARGE}/index-base/.vexus")
         valid.append(t)
     json.dump(valid, open(f"{LARGE}/tasks.json", "w"), indent=1)

@@ -8,8 +8,7 @@
   one file. Now each line is a file with up to three places in it, the best
   file getting the most, for about 30 more tokens. On 438 commits from 12 repos
   held out for this test, a file the commit changed was among the hints 85% of
-  the time instead of 81%. The first hint is the same one as before, and the
-  effect on what a live session costs hasn't been measured.
+  the time instead of 81%. The first hint is the same one as before.
 - **Hints learn from the repo's git history.** `vexus index` keeps the messages
   and file lists of the last 3,000 commits in the local index, and files that
   similar commits changed move up. On 590 prompts from 12 repos it was never
@@ -20,6 +19,12 @@
   not the whole of it.
 - **`vexus status` says whether the Claude Code hook is installed** (#70).
 
+Measured again in live Claude Code sessions: 288 on change requests cost 12% less
+with the hook than without (95% interval 5 to 19), and 100 of 144 passed against
+96. 120 on read-only questions cost 21% less (14 to 27). 24 sessions of
+seven prompts each cost 8% more, which is too few to tell from noise. Costs drift
+between runs, so these don't say whether v0.6.0 saves more than v0.5.2.
+
 ### Fixed
 
 - **`vexus init` without a path no longer says "Start Claude Code from ..".** It
@@ -27,9 +32,12 @@
 - **Two processes opening a new index at the same moment no longer fail or wipe
   it.** `vexus status` right after `vexus init` could stop with "table meta
   already exists", or delete the index that `init` had just started building.
+- **Windows builds from source work with Rust 1.100 and later.**
 
 ### Eval
 
+- The live eval keeps a repo's git history in its index. It used to index a
+  one-commit copy, which would have switched the new ranking off.
 - `vexus-eval history` scores hints on real commits: 1,973 prompts from 41
   public repos, 423 of them the GitHub issue a commit closed, split into repos
   for tuning and repos for confirming. The sets before it had 31 and 34 prompts,
