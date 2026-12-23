@@ -24,13 +24,17 @@ sha2.workspace = true
 # host without libssl-dev/pkg-config. Verify with `grep -c openssl
 # Cargo.lock` — NOT `cargo tree --target`, which only filters normal deps and
 # resolves build-deps for the host.
+#
+# copy-dylibs is left out as well. ONNX Runtime is linked statically, so all it
+# copied was DirectML.dll, which Windows ships and releases never included, and
+# its build script fails on Windows since Rust 1.100 changed cargo's build
+# directory layout.
 ort = { version = "2.0.0-rc.12", optional = true, default-features = false, features = [
     "std",
     "ndarray",
     "tracing",
     "download-binaries",
     "tls-rustls",
-    "copy-dylibs",
     "api-24",
 ] }
 tokenizers = { version = "0.23", optional = true, default-features = false, features = ["onig"] }
