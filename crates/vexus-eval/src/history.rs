@@ -1,5 +1,5 @@
-//! Scores the prompt hook's ranking on real commits: each commit's message is
-//! the prompt and the files it changed are the answer. `eval/history/build.py`
+//! Scores the prompt hook's ranking on real commits: the prompt is a commit's
+//! message or the issue it closed, and the files it changed are the answer. `eval/history/build.py`
 //! picks the tasks and indexes each repo at a commit before all of them.
 //!
 //! `prompts.yaml` has too few prompts to tell a ranking change from luck.
@@ -28,6 +28,16 @@ struct Task {
     files: Vec<String>,
     /// The lines of each file the commit changed.
     spans: HashMap<String, Vec<(u32, u32)>>,
+}
+
+impl Task {
+    /// One commit can be two tasks: its message, and the issue it closed.
+    fn id(&self) -> String {
+        match self.kind.as_str() {
+            "issue" => format!("{}-issue", self.sha),
+            _ => self.sha.clone(),
+        }
+    }
 }
 
 /// How one task went.
@@ -129,7 +139,7 @@ fn embedded_text(prompt: &str) -> String {
     prompt.chars().take(EMBEDDED_PROMPT_CHARS).collect()
 }
 
-/// Every task's outcome, by sha, saved so the next run can say which moved.
+/// Every task's outcome, by id, saved so the next run can say which moved.
 type Outcomes = BTreeMap<String, Outcome>;
 
 pub fn run(split: &str, keyword: bool, tag: &str, baseline: Option<&str>) -> Result<()> {
@@ -177,7 +187,7 @@ pub fn run(split: &str, keyword: bool, tag: &str, baseline: Option<&str>) -> Res
                             rank: rank_of(&files, &task.files),
                             on_the_spot: on_the_spot(&files, &task.spans),
                         };
-                        outcomes.lock().unwrap().insert(task.sha.clone(), outcome);
+                        outcomes.lock().unwrap().insert(task.id(), outcome);
                     }
                     Ok(())
                 })
@@ -207,28 +217,44 @@ pub fn run(split: &str, keyword: bool, tag: &str, baseline: Option<&str>) -> Res
     Ok(())
 }
 
+/// How many tasks a change won and lost.
+#[derive(Default)]
+struct Changes {
+    gained: u32,
+    lost: u32,
+}
+
+impl Changes {
+    fn record(&mut self, now: bool, before: bool) {
+        self.gained += u32::from(now && !before);
+        self.lost += u32::from(!now && before);
+    }
+}
+
 fn print_report(tasks: &[Task], outcomes: &Outcomes, before: Option<&Outcomes>) {
     let mut now: BTreeMap<String, Tally> = BTreeMap::new();
     let mut then: BTreeMap<String, Tally> = BTreeMap::new();
-    let (mut gained, mut lost) = (0, 0);
+    let mut first = Changes::default();
+    let mut shown = Changes::default();
     for task in tasks {
-        let outcome = outcomes[&task.sha];
+        let outcome = outcomes[&task.id()];
         let scopes = [
             format!("  {}", task.repo),
-            format!(" {}", task.kind),
+            format!(" {} {}", task.split, task.kind),
             task.split.clone(),
             "~all".to_string(),
         ];
         for scope in &scopes {
             now.entry(scope.clone()).or_default().record(outcome);
         }
-        if let Some(old) = before.and_then(|b| b.get(&task.sha)) {
+        if let Some(old) = before.and_then(|b| b.get(&task.id())) {
             for scope in &scopes {
                 then.entry(scope.clone()).or_default().record(*old);
             }
-            let (first, was_first) = (outcome.rank == Some(0), old.rank == Some(0));
-            gained += u32::from(first && !was_first);
-            lost += u32::from(!first && was_first);
+            let within = |o: Outcome, k: usize| o.rank.is_some_and(|rank| rank < k);
+            first.record(within(outcome, 1), within(*old, 1));
+            let k = SHOWN_PER_FILE.len();
+            shown.record(within(outcome, k), within(*old, k));
         }
     }
     // First: the top file is one the commit changed. Shown: any of them is.
@@ -255,10 +281,12 @@ fn print_report(tasks: &[Task], outcomes: &Outcomes, before: Option<&Outcomes>) 
         println!();
     }
     if before.is_some() {
-        println!(
-            "first: {gained} gained, {lost} lost, sign test p={:.4}",
-            sign_test(gained, lost)
-        );
+        for (name, Changes { gained, lost }) in [("first", first), ("shown", shown)] {
+            println!(
+                "{name}: {gained} gained, {lost} lost, sign test p={:.4}",
+                sign_test(gained, lost)
+            );
+        }
     }
 }
 

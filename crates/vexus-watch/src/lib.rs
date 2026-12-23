@@ -1,5 +1,6 @@
 pub mod debounce;
 pub mod freshness;
+pub mod history;
 pub mod lock;
 pub mod pipeline;
 pub mod reconcile;
