@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | VE
 A hook runs on each prompt, finds the likely code locally, and adds a few
 locations to what the agent sees, about 100 tokens. No tools to learn and no
 tool definitions to pay for. Across 288 live Claude Code sessions on change
-requests it cost 10% less (95% interval 4 to 17) with the same pass rate.
+requests it cost 12% less (95% interval 5 to 19), and passed as many tasks.
 Indexing and search run entirely on your machine and spend no agent tokens.
 
 ---
@@ -249,23 +249,29 @@ Full methodology and caveats: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 The numbers that count: the same tasks in real Claude Code sessions, with the
 hook and without it. Sonnet 5.5, on Express (142 files) and NestJS (about 2,000
-files), with sessions shuffled together and caches warmed first.
+files), with sessions shuffled together and caches warmed first. Measured on
+v0.6.0.
 
 | Tasks | Sessions | Cost (95% interval) | Tool calls | Without vs with the hook |
 | --- | ---: | ---: | ---: | ---: |
-| Short change requests | 84 | **21% less** (9 to 33) | 22% fewer | 42 vs 42 of 42 pass |
-| Real NestJS bugs, code names removed | 102 | 9% less (−2 to 20) | 19% fewer | 26 vs 27 of 51 pass |
-| Same bugs, as filed | 102 | about the same (−4 to 6) | 4% fewer | 28 vs 27 of 51 pass |
-| **All change requests** | 288 | **10% less** (4 to 17) | 16% fewer | 96 vs 96 of 144 pass |
-| Read-only questions | 120 | **13% less** (3 to 22) | 25% fewer | 144 vs 145 of 150 names |
-| Seven prompts in one session | 24 | 9% less | 11% fewer | 84 vs 84 of 84 pass |
+| Short change requests | 84 | **23% less** (8 to 36) | 12% fewer | 42 vs 42 of 42 pass |
+| Real NestJS bugs, code names removed | 102 | 10% less (0 to 18) | 26% fewer | 25 vs 27 of 51 pass |
+| Same bugs, as filed | 102 | about the same (−1 to 5) | 3% fewer | 29 vs 31 of 51 pass |
+| **All change requests** | 288 | **12% less** (5 to 19) | 15% fewer | 96 vs 100 of 144 pass |
+| Read-only questions | 120 | **21% less** (14 to 27) | 40% fewer | 143 vs 142 of 150 names |
+| Seven prompts in one session | 24 | 8% more | 12% more | 84 vs 84 of 84 pass |
+
+The long sessions don't show a saving. Twelve pairs are too few to tell the 8%
+from noise (p = 0.16), and two Express sessions made most of it, but an earlier
+version's 9% saving there rested on just as little.
 
 Real bugs were scored by the maintainers' own specs, which the agent never saw.
 Agents could edit but not run commands, so pass rates sit below what a full
 session reaches. Savings are smallest where the agent already knows where to
 look, which is why the hook stays silent on detailed reports.
 
-The MCP server is a different trade. On the same read-only questions it cost
+The MCP server is a different trade, last measured on v0.5.0. On the same
+read-only questions it cost
 31% less (22 to 39), but its answers named fewer of the expected symbols, 136
 against 144 of 150. On change requests it saved nothing measurable: 4% less
 (−17 to 21), with agents ignoring it in about half of sessions while still
@@ -327,6 +333,8 @@ vexus serve    MCP over stdio + debounced file watcher + startup reconcile
 
 - **Hybrid retrieval.** Vector KNN and BM25 keyword results fused with
   reciprocal rank fusion — semantic recall without losing exact-name precision.
+- **Git history.** Hints move up files that past commits with similar messages
+  changed. The last 3,000 commits are read from your checkout into the index.
 - **Graph expansion.** `explore` doesn't just return matches; it walks one hop
   through callees and callers, plus what the top match's callers also call.
 - **Honest freshness.** When the index is reconciling or degraded, every tool
@@ -365,7 +373,8 @@ The things worth knowing before you rely on it:
 - **The hook is Claude Code only.** Other agents get the MCP server, which
   saves less on change requests.
 - **Savings depend on the work.** They were measured on Express and NestJS, on
-  tasks of a few minutes each. Larger repos and long sessions are less tested.
+  tasks of a few minutes each. Larger repos are less tested, and sessions of
+  several prompts haven't shown a saving.
 - **The index is a cache.** Any schema or model change rebuilds it. There is no
   migration path, on purpose — v0.4.0 bumps the schema, so upgrading to it
   re-indexes once.

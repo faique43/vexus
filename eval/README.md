@@ -147,7 +147,7 @@ files the top 5 is a good share of the repository.
 ### Real commits: `history`
 
 ```bash
-python3 eval/history/build.py tasks    # clone 29 repos, pick commits: under a minute
+python3 eval/history/build.py tasks    # clone 41 repos, pick commits: a few minutes
 python3 eval/history/build.py index    # index them: about 25 minutes, once
 cargo run --release -p vexus-eval -- history --tag main
 # change the ranking, then
@@ -155,8 +155,8 @@ cargo run --release -p vexus-eval -- history --tag mine --baseline main
 ```
 
 The benchmark for ranking changes to the prompt hook. Each prompt is a real
-commit's message, and the answer is what that commit changed, in a repo indexed
-from before it. A run takes seconds and reports how often a changed file came
+commit's message, or the GitHub issue it closed, and the answer is what that
+commit changed, in a repo indexed from before it. A run takes seconds and reports how often a changed file came
 first, how often one was shown at all, and how often a line range shown touched
 a changed line (`spot`). `--keyword` scores a build without the model.
 
@@ -164,6 +164,11 @@ Tune on the default `dev` split. Run `--split test` once, to confirm. This
 matters: the first change measured here gained 7 points on the repos it was
 tuned on and 1 on the rest. A test split that has been used to make a choice
 belongs in `DEV`, with fresh repos in `TEST`.
+
+Look at the `issue` rows on their own. Users wrote those, while a commit message
+was written by someone who knew the fix. A change can also favour messages
+unfairly: ranking by git history gained more on them, since they're worded like
+the history it searches.
 
 Commit messages aren't prompts, so read the scores as a comparison between two
 rankings, not as how often hints are right in a session. Many commits can't be
