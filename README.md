@@ -139,6 +139,18 @@ On Windows (PowerShell):
 $env:VEXUS_INIT = "claude-code"; irm https://raw.githubusercontent.com/faique43/vexus/main/install.ps1 | iex
 ```
 
+Or install the plugin from inside Claude Code, which covers every repo you
+index:
+
+```text
+/plugin marketplace add faique43/vexus
+/plugin install vexus@vexus
+/vexus:setup
+```
+
+`/vexus:setup` installs the binary if it's missing and indexes the current repo.
+Run it once in each repo. Elsewhere the plugin does nothing.
+
 <details>
 <summary>Other ways to install</summary>
 
@@ -151,7 +163,7 @@ cargo install --git https://github.com/faique43/vexus vexus-cli
 **Pin a version / change the location:**
 
 ```sh
-VEXUS_VERSION=0.5.2 VEXUS_INSTALL_DIR=/usr/local/bin \
+VEXUS_VERSION=0.6.0 VEXUS_INSTALL_DIR=/usr/local/bin \
   curl -fsSL https://raw.githubusercontent.com/faique43/vexus/main/install.sh | sh
 ```
 

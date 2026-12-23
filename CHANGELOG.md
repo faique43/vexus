@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A Claude Code plugin.** Run `/plugin marketplace add faique43/vexus`, then
+  `/plugin install vexus@vexus`, then `/vexus:setup` once in each repo. It stays
+  quiet in repos already set up with `vexus init`.
+
 ## v0.6.0 — hints cover more files and learn from git history
 
 Upgrading needs nothing: existing indexes stay valid and pick up the git history
