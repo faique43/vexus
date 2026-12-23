@@ -22,6 +22,9 @@ const MAX_QUERY_TERMS: usize = 20;
 /// A name with more definitions than this says little about which one's meant.
 const MAX_NAMED_MATCHES: usize = 2;
 const SEARCH_CANDIDATES: u32 = 40;
+/// A definition longer than this is pointed at by the part that matched.
+/// Nobody should read a 2,000 line class to find one method.
+const MAX_HINT_LINES: u32 = 150;
 const MIN_TERM_CHARS: usize = 3;
 const MAX_PROMPT_CHARS: usize = 20_000;
 
@@ -99,6 +102,13 @@ const REPORT_WORDS: &[&str] = &[
     "want",
 ];
 
+/// How many places in each file the prompt hook shows, best file first: about
+/// 100 tokens. A path costs more than a place in it, so naming a second
+/// function beats repeating the path. On the 438 held-out prompts in
+/// `eval/history`, four single lines held a file the fix changed 81% of the
+/// time, and this 85%.
+pub const SHOWN_PER_FILE: [usize; 4] = [3, 2, 1, 1];
+
 /// A symbol worth looking at for a prompt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hint {
@@ -106,10 +116,38 @@ pub struct Hint {
     pub qualname: String,
     /// The definition's opening line, to find it again after an edit.
     pub sig: Option<String>,
+    /// Where `sig` is. `start_line` too, unless the hint is part of a long
+    /// definition.
+    pub sig_line: u32,
     pub start_line: u32,
     pub end_line: u32,
     /// The prompt names this symbol, rather than search suggesting it.
     pub named: bool,
+}
+
+/// A file worth looking at for a prompt, and where in it, best first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileHints {
+    pub path: String,
+    pub hints: Vec<Hint>,
+}
+
+/// `hints`, best first, gathered into their files. A file ranks by its best
+/// hint. Letting its others count too looked good on the dev repos in
+/// `eval/history` and did nothing on the held-out ones.
+fn by_file(hints: impl IntoIterator<Item = Hint>) -> Vec<FileHints> {
+    let mut files: Vec<FileHints> = Vec::new();
+    for hint in hints {
+        match files.iter_mut().find(|file| file.path == hint.path) {
+            Some(file) if file.hints.iter().any(|h| h.qualname == hint.qualname) => {}
+            Some(file) => file.hints.push(hint),
+            None => files.push(FileHints {
+                path: hint.path.clone(),
+                hints: vec![hint],
+            }),
+        }
+    }
+    files
 }
 
 /// The start of `prompt`. A pasted log can run to megabytes, and a report says
@@ -206,6 +244,7 @@ impl Store {
                     path: r.get(0)?,
                     qualname: r.get(1)?,
                     sig: r.get(2)?,
+                    sig_line: r.get(3)?,
                     start_line: r.get(3)?,
                     end_line: r.get(4)?,
                     named: true,
@@ -258,14 +297,20 @@ impl Store {
             .into_iter()
             .filter_map(|hit| {
                 let qualname = hit.qualname?;
-                let (start_line, end_line, sig) = hit
+                let (sig_line, end_line, sig) = hit
                     .symbol_id
                     .and_then(|id| self.definition(id))
                     .unwrap_or((hit.start_line, hit.end_line, None));
+                let (start_line, end_line) = if end_line.saturating_sub(sig_line) < MAX_HINT_LINES {
+                    (sig_line, end_line)
+                } else {
+                    (hit.start_line, hit.end_line)
+                };
                 Some(Hint {
                     path: hit.path,
                     qualname,
                     sig,
+                    sig_line,
                     start_line,
                     end_line,
                     named: false,
@@ -285,25 +330,25 @@ impl Store {
         Ok(false)
     }
 
-    /// The best locations for `prompt`, symbols it names first. `query_vec`
-    /// and `knn_floor` are as for `search_hybrid_scored`.
+    /// The `limit` best files for `prompt`, each with the places in it that
+    /// matched, symbols the prompt names first. `query_vec` and `knn_floor`
+    /// are as for `search_hybrid_scored`.
     pub fn locate(
         &self,
         prompt: &str,
         query_vec: Option<&[f32]>,
         knn_floor: Option<f64>,
         limit: usize,
-    ) -> Result<Vec<Hint>> {
+    ) -> Result<Vec<FileHints>> {
         let prompt = opening(prompt);
         let mut hints = Vec::new();
         for term in code_terms(prompt) {
             hints.extend(self.named_hints(&term)?);
         }
         hints.extend(self.search_hints(prompt, query_vec, knn_floor)?);
-        let mut seen = HashSet::new();
-        hints.retain(|h| seen.insert(h.qualname.clone()));
-        hints.truncate(limit);
-        Ok(hints)
+        let mut files = by_file(hints);
+        files.truncate(limit);
+        Ok(files)
     }
 }
 
@@ -345,6 +390,61 @@ mod tests {
                 .unwrap();
         }
         (dir, store)
+    }
+
+    fn none_named(files: &[FileHints]) -> bool {
+        files.iter().flat_map(|f| &f.hints).all(|h| !h.named)
+    }
+
+    fn hint(path: &str, qualname: &str, named: bool) -> Hint {
+        Hint {
+            path: path.into(),
+            qualname: qualname.into(),
+            sig: None,
+            sig_line: 1,
+            start_line: 1,
+            end_line: 2,
+            named,
+        }
+    }
+
+    #[test]
+    fn hints_gather_under_their_files_in_order() {
+        let files = by_file([
+            hint("a.py", "one", true),
+            hint("b.py", "two", false),
+            hint("a.py", "three", false),
+            hint("a.py", "one", false),
+        ]);
+        let names: Vec<(&str, Vec<&str>)> = files
+            .iter()
+            .map(|f| {
+                let names = f.hints.iter().map(|h| h.qualname.as_str());
+                (f.path.as_str(), names.collect())
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [("a.py", vec!["one", "three"]), ("b.py", vec!["two"])]
+        );
+        assert!(files[0].hints[0].named, "the first mention is the one kept");
+    }
+
+    #[test]
+    fn a_long_definition_is_pointed_at_by_the_part_that_matched() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("index.db")).unwrap();
+        let mut file = symbol_file("big.Everything", "frobnicate");
+        file.symbols[0].end_line = 900;
+        file.chunks[0].start_line = 400;
+        file.chunks[0].end_line = 430;
+        store
+            .replace_file("big.py", "python", &[1; 32], &file)
+            .unwrap();
+        let files = store.locate("frobnicate", None, None, 5).unwrap();
+        let hint = &files[0].hints[0];
+        assert_eq!((hint.start_line, hint.end_line), (400, 430));
+        assert_eq!(hint.sig_line, 10);
     }
 
     #[test]
@@ -410,8 +510,9 @@ mod tests {
             .locate("fix frobnicate_widget please", None, None, 5)
             .unwrap();
         assert_eq!(hints[0].path, "a.py");
-        assert!(hints[0].named);
-        assert_eq!((hints[0].start_line, hints[0].end_line), (10, 40));
+        let hint = &hints[0].hints[0];
+        assert!(hint.named);
+        assert_eq!((hint.start_line, hint.end_line), (10, 40));
     }
 
     #[test]
@@ -421,7 +522,7 @@ mod tests {
             ("tests/test_b.py", "b.parse_thing", "beta"),
         ]);
         let hints = store.locate("look at parse_thing", None, None, 5).unwrap();
-        assert!(hints.iter().all(|h| !h.named), "{hints:?}");
+        assert!(none_named(&hints), "{hints:?}");
     }
 
     #[test]
@@ -432,7 +533,7 @@ mod tests {
             ("c.py", "c.run_task", "gamma"),
         ]);
         let hints = store.locate("the run_task thing", None, None, 5).unwrap();
-        assert!(hints.iter().all(|h| !h.named), "{hints:?}");
+        assert!(none_named(&hints), "{hints:?}");
     }
 
     #[test]
@@ -444,8 +545,8 @@ mod tests {
         let hints = store
             .locate("ClientNats.publish hangs", None, None, 5)
             .unwrap();
-        assert_eq!(hints[0].qualname, "ClientNats.publish");
-        assert!(hints[0].named);
+        assert_eq!(hints[0].hints[0].qualname, "ClientNats.publish");
+        assert!(hints[0].hints[0].named);
     }
 
     #[test]
@@ -467,7 +568,7 @@ mod tests {
         let (_d, store) = store_with(&[("a.py", "a.parse_thing", "alpha")]);
         let prompt = format!("{} parse_thing", "word ".repeat(MAX_PROMPT_CHARS / 4));
         let hints = store.locate(&prompt, None, None, 5).unwrap();
-        assert!(hints.iter().all(|h| !h.named), "{hints:?}");
+        assert!(none_named(&hints), "{hints:?}");
     }
 
     #[test]

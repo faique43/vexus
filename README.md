@@ -53,10 +53,10 @@ likely code locally, and adds a few locations to what the agent sees:
 
 ```text
 Likely relevant code, from the repo index. Check it fits before relying on it.
-services/invoice_service.py:13-25 create_invoice
+services/invoice_service.py:13-25 create_invoice, 28-30 get_invoice, 39-47 refund_invoice
+handlers/invoices.py:14-18 InvoiceHandler.create, 11-30 InvoiceHandler
 services/notification_service.py:20-28 notify_invoice_created
-handlers/invoices.py:14-18 InvoiceHandler.create
-services/invoice_service.py:28-30 get_invoice
+models/invoice.py:7-14 Invoice
 ```
 
 The agent opens the right lines first, and it found them without spending a
@@ -185,10 +185,10 @@ Each prompt now arrives with a few likely locations, about 100 tokens:
 
 ```text
 Likely relevant code, from the repo index. Check it fits before relying on it.
-lib/utils.js:130-152 compileETag
+lib/response.js:126-222 send, 325-332 sendStatus, 815-867 redirect
+lib/utils.js:249-257 createETagGenerator, 1-51 lib.utils
 lib/request.js:449-511 lib.request
-lib/response.js:126-222 send
-lib/utils.js:249-257 createETagGenerator
+lib/application.js:351-383 set
 ```
 
 Nothing else changes. The hook stays silent on replies and on long reports that

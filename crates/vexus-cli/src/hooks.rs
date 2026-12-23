@@ -9,11 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Value};
-use vexus_core::locate::Hint;
+use vexus_core::locate::{FileHints, Hint, SHOWN_PER_FILE};
 use vexus_core::Store;
 
-/// Hints a prompt gets, each about 25 tokens.
-const SHOWN_HINTS: usize = 4;
 const HINT_HEADER: &str =
     "Likely relevant code, from the repo index. Check it fits before relying on it.";
 
@@ -39,19 +37,32 @@ pub fn find_root(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// `path:start-end Parent.name`, or without the range when `span` is unknown.
-pub fn hint_line(hint: &Hint, span: Option<(u32, u32)>) -> String {
+fn hint_name(hint: &Hint) -> String {
     let mut parts = hint.qualname.rsplit('.');
     let name = parts.next().unwrap_or_default();
     let stem = Path::new(&hint.path).file_stem().and_then(|s| s.to_str());
-    let name = match parts.next() {
+    match parts.next() {
         Some(parent) if Some(parent) != stem => format!("{parent}.{name}"),
         _ => name.to_string(),
-    };
-    match span {
-        Some((start, end)) => format!("{}:{start}-{end} {name}", hint.path),
-        None => format!("{} {name}", hint.path),
     }
+}
+
+/// `path:start-end Parent.name, start-end Parent.name`. A place whose span is
+/// unknown goes by name alone.
+fn file_line(path: &str, places: &[(&Hint, Option<(u32, u32)>)]) -> String {
+    let mut line = path.to_string();
+    for (i, (hint, span)) in places.iter().enumerate() {
+        match (i, span) {
+            (0, Some(_)) => line.push(':'),
+            (0, None) => line.push(' '),
+            _ => line.push_str(", "),
+        }
+        if let Some((start, end)) = span {
+            line.push_str(&format!("{start}-{end} "));
+        }
+        line.push_str(&hint_name(hint));
+    }
+    line
 }
 
 /// Where a symbol is now in `text`, for a file changed since it was indexed.
@@ -61,33 +72,46 @@ pub fn hint_line(hint: &Hint, span: Option<(u32, u32)>) -> String {
 /// line survives most edits, and the nearest copy of it is the one that moved.
 pub fn moved_span(hint: &Hint, text: &str) -> Option<(u32, u32)> {
     let sig = hint.sig.as_deref()?.trim();
-    let start = text
+    let sig_line = text
         .lines()
         .zip(1u32..)
         .filter(|(line, _)| line.trim() == sig)
         .map(|(_, number)| number)
-        .min_by_key(|number| number.abs_diff(hint.start_line))?;
-    Some((start, start + hint.end_line.saturating_sub(hint.start_line)))
+        .min_by_key(|number| number.abs_diff(hint.sig_line))?;
+    let moved = |line: u32| sig_line + line.saturating_sub(hint.sig_line);
+    Some((moved(hint.start_line), moved(hint.end_line)))
 }
 
-/// Where `hint` is on disk right now, `None` once its file is gone. The
-/// inner `None` means the file is there but the symbol can't be placed.
-fn current_span(root: &Path, store: &Store, hint: &Hint) -> Option<Option<(u32, u32)>> {
-    let bytes = std::fs::read(root.join(&hint.path)).ok()?;
-    let indexed = store.file_hash(&hint.path).ok()??;
-    if indexed == *blake3::hash(&bytes).as_bytes() {
-        return Some(Some((hint.start_line, hint.end_line)));
-    }
-    Some(moved_span(hint, &String::from_utf8_lossy(&bytes)))
+/// `file`'s line in the context, or `None` once it's gone from disk.
+fn current_line(root: &Path, store: &Store, file: &FileHints, shown: usize) -> Option<String> {
+    let bytes = std::fs::read(root.join(&file.path)).ok()?;
+    let unchanged = store.file_hash(&file.path).ok()?? == *blake3::hash(&bytes).as_bytes();
+    let text = String::from_utf8_lossy(&bytes);
+    let places: Vec<_> = file
+        .hints
+        .iter()
+        .take(shown)
+        .map(|hint| {
+            let span = if unchanged {
+                Some((hint.start_line, hint.end_line))
+            } else {
+                moved_span(hint, &text)
+            };
+            (hint, span)
+        })
+        .collect();
+    Some(file_line(&file.path, &places))
 }
 
 /// The context to add for `prompt`, if any.
-pub fn prompt_context(root: &Path, store: &Store, hints: &[Hint]) -> Option<String> {
-    let lines: Vec<String> = hints
-        .iter()
-        .filter_map(|h| Some(hint_line(h, current_span(root, store, h)?)))
-        .take(SHOWN_HINTS)
-        .collect();
+pub fn prompt_context(root: &Path, store: &Store, files: &[FileHints]) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for file in files {
+        let Some(&shown) = SHOWN_PER_FILE.get(lines.len()) else {
+            break;
+        };
+        lines.extend(current_line(root, store, file, shown));
+    }
     if lines.is_empty() {
         return None;
     }
@@ -108,6 +132,8 @@ pub fn parse_prompt_payload(payload: &str) -> Option<(String, String)> {
     ))
 }
 
+/// Where Claude Code loads a project's hooks from, relative to its root.
+const SETTINGS_FILE: &str = ".claude/settings.json";
 const PROMPT_HOOK_COMMAND: &str = "vexus hook prompt";
 const PROMPT_HOOK_ARGS: &str = "hook prompt";
 #[cfg(windows)]
@@ -209,11 +235,32 @@ fn runs_prompt_hook(entry: &Value) -> bool {
         .is_some_and(|hooks| hooks.iter().any(is_prompt_hook))
 }
 
+/// Whether the prompt hook is in `<root>/.claude/settings.json`, for `vexus
+/// status`: the first thing to check when hints don't show up.
+pub fn status_line(root: &Path) -> String {
+    let settings = match std::fs::read_to_string(root.join(SETTINGS_FILE)) {
+        Ok(text) => serde_json::from_str::<Value>(&text).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Value::Null),
+        Err(_) => None,
+    };
+    let Some(settings) = settings else {
+        return format!("hook: unknown (couldn't read {SETTINGS_FILE})");
+    };
+    let installed = settings["hooks"]["UserPromptSubmit"]
+        .as_array()
+        .is_some_and(|entries| entries.iter().any(runs_prompt_hook));
+    if installed {
+        format!("hook: installed ({SETTINGS_FILE})")
+    } else {
+        "hook: not installed (run: vexus init --agent claude-code)".to_string()
+    }
+}
+
 /// Adds the hooks to `<root>/.claude/settings.json`, where Claude Code loads
 /// them from. A file it can't safely rewrite is left alone, and the snippet is
 /// printed to add by hand.
 pub fn install(root: &Path, force: bool) -> anyhow::Result<()> {
-    let path = root.join(".claude/settings.json");
+    let path = root.join(SETTINGS_FILE);
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -263,7 +310,7 @@ fn refresh_due(marker: &Path, now: SystemTime) -> bool {
 
 /// Starts `vexus index` in the background if it's due. With no MCP server
 /// there's no watcher, and a hook can't make the prompt wait for this: hints
-/// use the index as it stands, and `current_span` covers what's changed.
+/// use the index as it stands, and `current_line` covers what's changed.
 pub fn refresh_index(root: &Path) {
     if refresh_due(&root.join(".vexus/refreshed"), SystemTime::now()) {
         index_in_background(root);
@@ -301,14 +348,22 @@ mod tests {
     use super::*;
     use vexus_core::model::*;
 
-    fn hint(path: &str, named: bool) -> Hint {
+    fn hint(path: &str) -> Hint {
         Hint {
             path: path.into(),
             qualname: "packages.core.Router.handle".into(),
             sig: Some("def handle(self):".into()),
+            sig_line: 10,
             start_line: 10,
             end_line: 40,
-            named,
+            named: false,
+        }
+    }
+
+    fn file_hints(path: &str, places: usize) -> FileHints {
+        FileHints {
+            path: path.into(),
+            hints: vec![hint(path); places],
         }
     }
 
@@ -372,25 +427,44 @@ mod tests {
     #[test]
     fn a_hint_line_is_location_then_short_name() {
         assert_eq!(
-            hint_line(&hint("src/a.py", false), Some((10, 40))),
+            file_line("src/a.py", &[(&hint("src/a.py"), Some((10, 40)))]),
             "src/a.py:10-40 Router.handle"
         );
     }
 
     #[test]
     fn a_hint_line_doesnt_repeat_the_file_name() {
-        let mut h = hint("src/client-nats.ts", false);
+        let mut h = hint("src/client-nats.ts");
         h.qualname = "src.client-nats.helper".into();
         assert_eq!(
-            hint_line(&h, Some((10, 40))),
+            file_line(&h.path, &[(&h, Some((10, 40)))]),
             "src/client-nats.ts:10-40 helper"
         );
     }
 
     #[test]
+    fn places_in_one_file_share_its_line() {
+        let h = hint("src/a.py");
+        assert_eq!(
+            file_line(
+                "src/a.py",
+                &[(&h, Some((10, 40))), (&h, None), (&h, Some((50, 60)))]
+            ),
+            "src/a.py:10-40 Router.handle, Router.handle, 50-60 Router.handle"
+        );
+    }
+
+    #[test]
+    fn part_of_a_long_definition_moves_with_its_signature() {
+        let mut h = hint("a.py");
+        (h.start_line, h.end_line) = (30, 35);
+        assert_eq!(moved_span(&h, &file_with_sig_at(13)), Some((33, 38)));
+    }
+
+    #[test]
     fn a_hint_with_no_known_lines_is_just_the_location() {
         assert_eq!(
-            hint_line(&hint("src/a.py", false), None),
+            file_line("src/a.py", &[(&hint("src/a.py"), None)]),
             "src/a.py Router.handle"
         );
     }
@@ -398,12 +472,12 @@ mod tests {
     #[test]
     fn a_symbol_pushed_down_by_an_edit_keeps_its_length() {
         let text = file_with_sig_at(13);
-        assert_eq!(moved_span(&hint("a.py", false), &text), Some((13, 43)));
+        assert_eq!(moved_span(&hint("a.py"), &text), Some((13, 43)));
     }
 
     #[test]
     fn a_symbol_whose_signature_is_gone_has_no_lines() {
-        assert_eq!(moved_span(&hint("a.py", false), "pass\npass"), None);
+        assert_eq!(moved_span(&hint("a.py"), "pass\npass"), None);
     }
 
     #[test]
@@ -413,12 +487,12 @@ mod tests {
         lines[11] = "def handle(self):";
         lines[70] = "def handle(self):";
         let text = lines.join("\n");
-        assert_eq!(moved_span(&hint("a.py", false), &text), Some((12, 42)));
+        assert_eq!(moved_span(&hint("a.py"), &text), Some((12, 42)));
     }
 
     #[test]
     fn a_symbol_with_no_signature_has_no_lines() {
-        let mut h = hint("a.py", false);
+        let mut h = hint("a.py");
         h.sig = None;
         assert_eq!(moved_span(&h, &file_with_sig_at(13)), None);
     }
@@ -426,7 +500,7 @@ mod tests {
     #[test]
     fn context_lists_hints_under_the_header() {
         let (dir, store) = indexed_repo("a.py", "x = 1\n");
-        let text = prompt_context(dir.path(), &store, &[hint("a.py", false)]).unwrap();
+        let text = prompt_context(dir.path(), &store, &[file_hints("a.py", 1)]).unwrap();
         assert_eq!(text, format!("{HINT_HEADER}\na.py:10-40 Router.handle"));
     }
 
@@ -434,7 +508,7 @@ mod tests {
     fn context_follows_a_symbol_through_an_edit() {
         let (dir, store) = indexed_repo("a.py", "x = 1\n");
         std::fs::write(dir.path().join("a.py"), file_with_sig_at(13)).unwrap();
-        let text = prompt_context(dir.path(), &store, &[hint("a.py", false)]).unwrap();
+        let text = prompt_context(dir.path(), &store, &[file_hints("a.py", 1)]).unwrap();
         assert!(text.ends_with("\na.py:13-43 Router.handle"), "{text}");
     }
 
@@ -442,7 +516,7 @@ mod tests {
     fn context_drops_the_range_when_the_symbol_cant_be_found() {
         let (dir, store) = indexed_repo("a.py", "x = 1\n");
         std::fs::write(dir.path().join("a.py"), "x = 2\n").unwrap();
-        let text = prompt_context(dir.path(), &store, &[hint("a.py", false)]).unwrap();
+        let text = prompt_context(dir.path(), &store, &[file_hints("a.py", 1)]).unwrap();
         assert!(text.ends_with("\na.py Router.handle"), "{text}");
     }
 
@@ -450,16 +524,21 @@ mod tests {
     fn context_skips_a_deleted_file() {
         let (dir, store) = indexed_repo("a.py", "x = 1\n");
         std::fs::remove_file(dir.path().join("a.py")).unwrap();
-        let text = prompt_context(dir.path(), &store, &[hint("a.py", false)]);
+        let text = prompt_context(dir.path(), &store, &[file_hints("a.py", 1)]);
         assert_eq!(text, None);
     }
 
     #[test]
-    fn context_shows_at_most_four() {
+    fn context_shows_four_files_and_more_of_the_best() {
         let (dir, store) = indexed_repo("a.py", "x = 1\n");
-        let hints = vec![hint("a.py", false); 9];
-        let text = prompt_context(dir.path(), &store, &hints).unwrap();
-        assert_eq!(text.lines().count(), 5);
+        let files = vec![file_hints("a.py", 5); 9];
+        let text = prompt_context(dir.path(), &store, &files).unwrap();
+        let places: Vec<usize> = text
+            .lines()
+            .skip(1)
+            .map(|line| line.matches("Router.handle").count())
+            .collect();
+        assert_eq!(places, SHOWN_PER_FILE);
     }
 
     #[test]

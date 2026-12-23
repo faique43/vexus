@@ -226,8 +226,8 @@ fn embed_for_query(
 /// How much of a prompt gets embedded. A report's opening says what's wrong,
 /// and the model only reads 512 tokens anyway.
 const EMBEDDED_PROMPT_CHARS: usize = 1200;
-/// Enough to fill the shown hints after dropping any whose file is gone.
-const LOCATED_HINTS: usize = 8;
+/// Enough to fill the shown lines after dropping any whose file is gone.
+const LOCATED_FILES: usize = 8;
 
 /// `vexus hook prompt`: locations for a prompt, as Claude Code hook output.
 /// Everything that can rule a prompt out comes before the model loads, which
@@ -243,7 +243,7 @@ fn prompt_hook(payload: &str) -> Option<String> {
     let opening: String = prompt.chars().take(EMBEDDED_PROMPT_CHARS).collect();
     let (vector, floor) = embed_for_query(&store, &opening, vexus_embed::select::cached_embedder);
     let located = store
-        .locate(&prompt, vector.as_deref(), floor, LOCATED_HINTS)
+        .locate(&prompt, vector.as_deref(), floor, LOCATED_FILES)
         .ok()?;
     let context = hooks::prompt_context(&root, &store, &located)?;
     Some(hooks::context_json("UserPromptSubmit", &context))
@@ -274,10 +274,12 @@ fn init_steering_packs(agent: &str, root: &Path, force: bool, mcp: bool) -> Resu
                 hooks::index_in_background(root);
                 println!("\nIndexing in the background. Hints start when it finishes.");
             }
+            // Absolute: a relative root of "." before a full stop reads as "..".
+            let dir = std::path::absolute(root)?;
             println!(
                 "\nStart Claude Code from {}. The hooks point it at relevant code on each \
                  prompt, with no tools added. Claude Code may ask you to approve them.",
-                root.display()
+                dir.display()
             );
         }
         "cursor" => {
@@ -397,6 +399,7 @@ fn main() -> Result<()> {
             let root = path.unwrap_or_else(|| PathBuf::from("."));
             if !db_path(&root).exists() {
                 println!("no index — run: vexus index");
+                println!("{}", hooks::status_line(&root));
                 return Ok(());
             }
             let store = vexus_core::Store::open(&db_path(&root))?;
@@ -426,7 +429,7 @@ fn main() -> Result<()> {
                 }
                 None => "serve: running (another process is keeping the index fresh)",
             };
-            println!("{text}\n{serve_line}");
+            println!("{text}\n{serve_line}\n{}", hooks::status_line(&root));
         }
         Cmd::Search { query, path, limit } => {
             let root = path.unwrap_or_else(|| PathBuf::from("."));

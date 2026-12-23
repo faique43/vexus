@@ -11,6 +11,7 @@
 //! ONNX model. CI's ratchet is the keyword-only one.
 
 mod corpus;
+mod history;
 mod metrics;
 mod padding;
 mod perf;
@@ -93,6 +94,22 @@ enum Cmd {
         /// Add the real ONNX embedder instead of running keyword-only.
         #[arg(long)]
         real: bool,
+    },
+    /// Score the prompt hook's ranking on real commits from public repos,
+    /// built beforehand by eval/history/build.py. Advisory, never gated.
+    History {
+        /// `dev` for tuning, `test` for confirming, or `all`.
+        #[arg(long, default_value = "dev")]
+        split: String,
+        /// Score keyword search alone, as a build without the model would.
+        #[arg(long)]
+        keyword: bool,
+        /// Name this run, to compare a later one with.
+        #[arg(long, default_value = "last")]
+        tag: String,
+        /// An earlier run's tag to compare with.
+        #[arg(long)]
+        baseline: Option<String>,
     },
     /// Measure how many tokens answering each `eval/token-bench/tasks.yaml`
     /// question costs with grep+read versus with vexus, and regenerate
@@ -522,6 +539,12 @@ fn main() -> Result<()> {
         Cmd::Bless { real } => bless(real),
         Cmd::Perf { enforce, real } => perf::run(enforce, real),
         Cmd::Prompts { real } => prompts_report(real),
+        Cmd::History {
+            split,
+            keyword,
+            tag,
+            baseline,
+        } => history::run(&split, keyword, &tag, baseline.as_deref()),
         Cmd::TokenBench { real } => token_bench(real),
     }
 }
