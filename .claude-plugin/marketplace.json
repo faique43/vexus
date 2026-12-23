@@ -1,0 +1,12 @@
+{
+  "name": "vexus",
+  "owner": { "name": "Faique Ahmad Khan", "url": "https://faique.dev" },
+  "description": "Tells Claude Code where to look in your repo before it starts grepping.",
+  "plugins": [
+    {
+      "name": "vexus",
+      "source": "./plugin",
+      "description": "A local prompt hook that adds a few likely code locations to each prompt."
+    }
+  ]
+}
