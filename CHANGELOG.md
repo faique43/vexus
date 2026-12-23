@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 — hints cover more files and learn from git history
+
+Upgrading needs nothing: existing indexes stay valid and pick up the git history
+on their next refresh.
 
 ### Changed
 
