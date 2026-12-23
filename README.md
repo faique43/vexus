@@ -4,7 +4,7 @@
 
 **Tells Claude Code where to look in your repo before it starts grepping.**
 
-<img src="docs/media/vexus-demo.gif" width="820" alt="Claude Code greps around Express until the vexus prompt hook lists the likely code, and the agent opens those lines in two tool calls">
+<img src="docs/media/vexus-demo.gif" width="820" alt="A request to change res.redirect in Express. vexus lists four files with line ranges, and Claude Code reads and edits the right one in two steps.">
 
 Run this inside your repo (macOS and Linux; [Windows](#install)):
 
